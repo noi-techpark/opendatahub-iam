@@ -37,9 +37,9 @@ type Service struct {
 
 type Policy struct {
 	APIClients []APIClient `json:"apiClients"`
-	// Role name globs that every token inherits and that cannot be deselected.
-	InheritedRoles []string  `json:"inheritedRoles"`
-	Services       []Service `json:"services"`
+	// Per API client, the roles every token inherits and cannot deselect.
+	InheritedRoles map[string][]string `json:"inheritedRoles"`
+	Services       []Service           `json:"services"`
 }
 
 type Config struct {
@@ -177,6 +177,16 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 			return p, fmt.Errorf("invalid api client id %q", a.ClientID)
 		}
 		known[a.ClientID] = true
+	}
+	for c, roles := range p.InheritedRoles {
+		if !known[c] {
+			return p, fmt.Errorf("inheritedRoles: client %q is not in apiClients", c)
+		}
+		for _, r := range roles {
+			if r == "" || r == "*" {
+				return p, fmt.Errorf("inheritedRoles: invalid role %q on %q", r, c)
+			}
+		}
 	}
 	names := map[string]bool{}
 	for i := range p.Services {

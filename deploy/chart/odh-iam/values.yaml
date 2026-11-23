@@ -5,8 +5,8 @@ image:
   tag: dev
   pullPolicy: Always
 
-# Secret with keys databaseUrl, keycloakClientSecret, serviceKeyContent;
-# created outside the chart.
+# Secret with keys databaseUrl, keycloakClientSecret and one
+# serviceKey<Name> per service below; created outside the chart.
 secretName: odh-iam
 # Secret whose keys are *.pem files, mounted as the signing key directory;
 # the file sorting last signs, so name them by date. Created outside the chart.
@@ -33,10 +33,18 @@ env:
 # Rendered into the ConfigMap the service reads as IAM_CONFIG.
 config:
   apiClients:
+    - clientId: odh-mobility-v2
+      label: Timeseries API
     - clientId: odh-api-core
       label: Content API
-  inheritedRoles: ["ODH_ROLE_*"]
+  inheritedRoles:
+    odh-mobility-v2: ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]
+    odh-api-core: ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]
   services:
+    - name: timeseries
+      keyEnv: IAM_SERVICE_KEY_TIMESERIES
+      audience: odh-mobility-v2
+      clients: [odh-mobility-v2]
     - name: content
       keyEnv: IAM_SERVICE_KEY_CONTENT
       audience: odh-api-core

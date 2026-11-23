@@ -7,8 +7,11 @@ import (
 )
 
 var rules = Rules{
-	Clients:   []string{"timeseries", "content"},
-	Inherited: []string{"ODH_ROLE_*"},
+	Clients: []string{"timeseries", "content"},
+	Inherited: map[string][]string{
+		"timeseries": {"ODH_ROLE_BASIC", "ODH_ROLE_PREMIUM"},
+		"content":    {"ODH_ROLE_BASIC", "ODH_ROLE_PREMIUM"},
+	},
 }
 
 func TestEffective(t *testing.T) {

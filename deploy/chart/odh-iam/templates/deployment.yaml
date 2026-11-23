@@ -33,8 +33,10 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: databaseUrl } }
             - name: IAM_KEYCLOAK_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: keycloakClientSecret } }
-            - name: IAM_SERVICE_KEY_CONTENT
-              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: serviceKeyContent } }
+            {{- range .Values.config.services }}
+            - name: {{ .keyEnv }}
+              valueFrom: { secretKeyRef: { name: {{ $.Values.secretName }}, key: serviceKey{{ .name | title }} } }
+            {{- end }}
           volumeMounts:
             - { name: config, mountPath: /etc/iam, readOnly: true }
             - { name: signing-key, mountPath: /keys, readOnly: true }

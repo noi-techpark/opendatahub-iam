@@ -4,7 +4,10 @@
     { "clientId": "odh-api-core", "label": "Content API" },
     { "clientId": "opendatahub-parking-control-tower", "label": "Parking control tower" }
   ],
-  "inheritedRoles": ["ODH_ROLE_*"],
+  "inheritedRoles": {
+    "odh-mobility-v2": ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"],
+    "odh-api-core": ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]
+  },
   "services": [
     {
       "name": "timeseries",

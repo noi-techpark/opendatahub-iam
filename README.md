@@ -64,8 +64,9 @@ including roles granted later. Nothing is copied into Keycloak.
 
 - A role removed from the owner disappears from the token.
 - A role added to the owner is carried only where the list says `"*"`.
-- Roles matching `inheritedRoles` (the `ODH_ROLE_*` quota tiers) are always
-  carried and cannot be deselected.
+- Roles listed under `inheritedRoles` for that client (the `ODH_ROLE_`
+  quota tiers) are always carried and cannot be deselected. Names are exact,
+  per client; a new tier is added there or it behaves like any data role.
 - Only roles on the clients listed in `apiClients` are eligible.
 - A disabled or deleted owner invalidates all their tokens.
 

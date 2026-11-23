@@ -62,7 +62,7 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		sort.Strings(roles)
 		a := apiView{ClientID: api.ClientID, Label: api.Label, Roles: []roleView{}}
 		for _, role := range roles {
-			a.Roles = append(a.Roles, roleView{role, s.rules.IsInherited(role)})
+			a.Roles = append(a.Roles, roleView{role, s.rules.IsInherited(api.ClientID, role)})
 		}
 		view.APIs = append(view.APIs, a)
 	}

@@ -7,7 +7,6 @@ package grants
 
 import (
 	"fmt"
-	"path"
 	"slices"
 	"sort"
 )
@@ -22,17 +21,14 @@ type Grants map[string][]string
 type Roles map[string][]string
 
 type Rules struct {
-	Clients   []string
-	Inherited []string
+	Clients []string
+	// Per client, the roles every token carries whenever the owner holds
+	// them: the quota tiers. Listed by exact name, no patterns.
+	Inherited map[string][]string
 }
 
-func (r Rules) IsInherited(role string) bool {
-	for _, pattern := range r.Inherited {
-		if ok, _ := path.Match(pattern, role); ok {
-			return true
-		}
-	}
-	return false
+func (r Rules) IsInherited(client, role string) bool {
+	return slices.Contains(r.Inherited[client], role)
 }
 
 // Normalize checks a requested allow-list against the roles the owner holds
@@ -50,7 +46,7 @@ func (r Rules) Normalize(requested Grants, held Roles) (Grants, error) {
 		}
 		var keep []string
 		for _, role := range roles {
-			if r.IsInherited(role) {
+			if r.IsInherited(client, role) {
 				continue
 			}
 			if !slices.Contains(held[client], role) {
@@ -76,7 +72,7 @@ func (r Rules) Effective(g Grants, held Roles) Roles {
 		all := slices.Contains(allowed, All)
 		var roles []string
 		for _, role := range held[client] {
-			if all || r.IsInherited(role) || slices.Contains(allowed, role) {
+			if all || r.IsInherited(client, role) || slices.Contains(allowed, role) {
 				roles = append(roles, role)
 			}
 		}
