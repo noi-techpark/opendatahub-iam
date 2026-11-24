@@ -41,6 +41,8 @@ type meView struct {
 	Username string `json:"username"`
 	Email    string `json:"email"`
 	Name     string `json:"name"`
+	// Locale is the OIDC standard claim name; nil while the user has not chosen.
+	Locale *string `json:"locale"`
 }
 
 type appView struct {
@@ -62,11 +64,17 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
+	locale, err := s.userLocale(r.Context(), sess.Subject)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
 	writeJSON(w, http.StatusOK, meView{
 		ID:       sess.Subject,
 		Username: id.User.Username,
 		Email:    id.User.Email,
 		Name:     strings.TrimSpace(id.User.FirstName + " " + id.User.LastName),
+		Locale:   locale,
 	})
 }
 

@@ -25,6 +25,7 @@ import (
 type Server struct {
 	cfg      config.Config
 	store    *store.Store
+	prefs    preferenceStore
 	sessions *keycloak.Verifier
 	dir      *directory.Directory
 	issuer   *issuer.Issuer
@@ -40,6 +41,7 @@ func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *d
 	return &Server{
 		cfg:      cfg,
 		store:    st,
+		prefs:    st,
 		sessions: sessions,
 		dir:      dir,
 		issuer:   iss,
@@ -66,6 +68,8 @@ func (s *Server) Handler() http.Handler {
 	})
 	self := func(next http.HandlerFunc) http.Handler { return limited(s.session(next)) }
 	mux.Handle("GET /v1/me", self(s.me))
+	mux.Handle("GET /v1/me/preferences", self(s.getPreferences))
+	mux.Handle("PUT /v1/me/preferences", self(s.putPreferences))
 	mux.Handle("GET /v1/me/apps", self(s.myApps))
 	mux.Handle("GET /v1/me/access", self(s.myAccess))
 	mux.Handle("GET /v1/apis", self(s.listAPIs))

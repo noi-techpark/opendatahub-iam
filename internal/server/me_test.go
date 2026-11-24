@@ -55,6 +55,7 @@ func testServer() *Server {
 	policy := config.Policy{
 		APIClients:     clients,
 		InheritedRoles: map[string][]string{"odh-mobility-v2": {"ODH_ROLE_BASIC"}},
+		Preferences:    config.Preferences{Locales: config.DefaultLocales},
 	}
 	ids := policy.APIClientIDs()
 	src := fakeSource{
@@ -76,7 +77,28 @@ func testServer() *Server {
 		dir: directory.New(src, ids, time.Minute, time.Minute,
 			cache.NewMemory[directory.Identity](10), cache.NewMemory[*uma.Evaluator](2)),
 		limit: ratelimit.New(0),
+		prefs: &fakePrefs{},
 	}
+}
+
+type fakePrefs struct {
+	locales map[string]*string
+	err     error
+}
+
+func (f *fakePrefs) Locale(_ context.Context, id string) (*string, error) {
+	return f.locales[id], f.err
+}
+
+func (f *fakePrefs) SetLocale(_ context.Context, id string, locale *string) error {
+	if f.err != nil {
+		return f.err
+	}
+	if f.locales == nil {
+		f.locales = map[string]*string{}
+	}
+	f.locales[id] = locale
+	return nil
 }
 
 func asUser(s *Server, h http.HandlerFunc, subject string) *httptest.ResponseRecorder {
@@ -102,7 +124,7 @@ func decoded[T any](t *testing.T, rec *httptest.ResponseRecorder) (T, string) {
 func TestMeIsIdentityOnly(t *testing.T) {
 	s := testServer()
 	got, raw := decoded[map[string]any](t, asUser(s, s.me, "editor"))
-	want := map[string]any{"id": "editor", "username": "editor", "email": "editor@example.org", "name": "Ed Itor"}
+	want := map[string]any{"id": "editor", "username": "editor", "email": "editor@example.org", "name": "Ed Itor", "locale": nil}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %s", raw)
 	}
@@ -176,7 +198,7 @@ func TestSelfServiceViewsRefuseAPITokens(t *testing.T) {
 	s := testServer()
 	handler := s.Handler()
 	_, secret, _ := token.New()
-	for _, path := range []string{"/v1/me", "/v1/me/apps", "/v1/me/access", "/v1/apis"} {
+	for _, path := range []string{"/v1/me", "/v1/me/apps", "/v1/me/access", "/v1/apis", "/v1/me/preferences"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)

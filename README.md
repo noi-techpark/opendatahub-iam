@@ -6,7 +6,7 @@ role. This service adds what Keycloak does not offer:
 - **API tokens** users issue for themselves, limited to a subset of their own
   roles, revocable, and always reflecting the owner's current roles.
 - **User data** that does not belong in Keycloak (settings, preferences,
-  profile), which resource servers can read on demand.
+  profile; the language is a typed setting of its own), which resource servers can read on demand.
 
 It owns no permission model. A token carries role names; each API keeps
 interpreting those names the way it does today.
@@ -22,6 +22,7 @@ reach an API.
 ```sh
 make up        # Keycloak, Postgres, the service, the edge, the demo APIs
 make test      # unit tests
+make test-db   # store tests against a throwaway Postgres on a random port
 make e2e       # API suite + browser suite against the running stack
 make down
 ```
@@ -186,7 +187,8 @@ mint tokens nor read its owner's data.
 
 | | |
 |---|---|
-| `GET /v1/me` | identity: `id`, `username`, `name`, `email` |
+| `GET /v1/me` | identity: `id`, `username`, `name`, `email`, `locale` (the user's language, `null` while unset) |
+| `GET` `PUT /v1/me/preferences` | the user's settings, `{"locale": "en" \| "it" \| "de" \| null}`; `PUT` replaces them: the `locale` key is required, a value outside `preferences.locales` or an unknown field is a 400, `null` clears it. Stored here, never written to Keycloak |
 | `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon}]` for the `apiClients` entries that have a `tool` and on which the user holds a role; `id` is the client id, `label`, `url` and `icon` are the tool's, `icon` a short name or `null` |
 | `GET /v1/me/access` | current roles per API client, `[{clientId, label, roles: [{name, inherited}]}]`; only the clients where the user holds a role |
 | `GET /v1/apis` | every configured API client a token can be scoped to, `[{clientId, label}]` |
@@ -259,6 +261,18 @@ routes are not limited.
 roles it sees, an optional flat role claim, and the UMA clients it needs
 evaluated. Service keys come from the environment variable named by `keyEnv`.
 Any service key can read any user data namespace by subject.
+
+`preferences.locales` lists the languages a user may choose, as lower-case
+language tags (`"en"`, `"pt-br"`); absent or empty it is `["en", "it", "de"]`,
+so a new language is a config change. The chosen language is a column on the
+user row, not a `user_data` namespace, which keeps it out of reach of the
+free-form `/v1/me/data` API; the database stores any text, the list is
+enforced by the service; a stored value that has since left the list reads
+as `null`. Tools read it with the user's session from `GET /v1/me` or
+`/v1/me/preferences`. Clients lower-case the tag and map a regional variant
+(`pt-BR`, `de-AT`) to a configured language (`pt`, `de`) before sending it;
+a tool uses `navigator.languages` only as a fallback while the setting is
+`null`.
 
 An `apiClients` entry may carry a `tool`, `{label, url, icon}`: the application
 behind the API. `label` and `url` (absolute http or https, no credentials) are

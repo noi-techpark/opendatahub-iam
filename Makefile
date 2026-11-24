@@ -5,7 +5,7 @@
 ENGINE  ?= docker
 COMPOSE ?= docker compose
 
-.PHONY: image up down test e2e realm
+.PHONY: image up down test test-db e2e realm
 
 image:
 	$(ENGINE) build -t odh-iam:dev .
@@ -19,6 +19,19 @@ down:
 test:
 	go vet ./...
 	go test ./...
+
+# The store tests against a throwaway Postgres on a random port; started with
+# --rm, so stopping it removes it.
+test-db:
+	@set -e; \
+	name=iam-test-db-$$$$; \
+	$(ENGINE) run -d --rm --name $$name -e POSTGRES_USER=iam -e POSTGRES_PASSWORD=iam -e POSTGRES_DB=iam \
+		-p 127.0.0.1::5432 postgres:16-alpine >/dev/null; \
+	trap "$(ENGINE) stop $$name >/dev/null" EXIT; \
+	until $(ENGINE) exec $$name pg_isready -U iam -h 127.0.0.1 >/dev/null 2>&1; do sleep 1; done; \
+	sleep 1; \
+	port=$$($(ENGINE) port $$name 5432/tcp | head -n1 | sed 's/.*://'); \
+	IAM_TEST_DATABASE_URL=postgres://iam:iam@127.0.0.1:$$port/iam go test -count=1 -v ./internal/store/
 
 # Short caches, so the suite does not wait out the normal propagation delay.
 # The browser part needs Firefox.

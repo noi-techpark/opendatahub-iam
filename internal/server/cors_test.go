@@ -51,7 +51,7 @@ func TestCORSPreflight(t *testing.T) {
 	if got := preflight("http://localhost:5181", "/v1/me").Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5181" {
 		t.Errorf("second origin: %q", got)
 	}
-	for _, path := range []string{"/v1/me/apps", "/v1/me/access"} {
+	for _, path := range []string{"/v1/me/apps", "/v1/me/access", "/v1/me/preferences"} {
 		if got := preflight(consoleOrigin, path).Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, DELETE" {
 			t.Errorf("%s methods: %q", path, got)
 		}

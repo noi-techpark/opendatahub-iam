@@ -90,6 +90,31 @@ func (s *Store) UpsertUser(ctx context.Context, id, username, email string) erro
 	return err
 }
 
+// Locale is the user's chosen language, nil while unset. It lives on the
+// user row, not in user_data, so the free-form namespace API cannot read or
+// overwrite it. Which values are valid is the caller's rule: it comes from
+// configuration, so the database holds any text.
+func (s *Store) Locale(ctx context.Context, userID string) (*string, error) {
+	var locale *string
+	err := s.db.QueryRow(ctx, `select locale from users where id = $1`, userID).Scan(&locale)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return locale, err
+}
+
+// SetLocale replaces the user's language; nil clears it.
+func (s *Store) SetLocale(ctx context.Context, userID string, locale *string) error {
+	tag, err := s.db.Exec(ctx, `update users set locale = $2 where id = $1`, userID, locale)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 const tokenColumns = `id, user_id, name, secret_hash, grants, created_at, expires_at, revoked_at, last_used_at`
 
 func scanToken(row pgx.Row) (Token, error) {

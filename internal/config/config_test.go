@@ -96,3 +96,45 @@ func TestShippedConfigsAreValid(t *testing.T) {
 		t.Error("dev.json lists no tool")
 	}
 }
+
+func TestParsePolicyPreferences(t *testing.T) {
+	policy := func(preferences string) []byte {
+		return []byte(`{"apiClients":[{"clientId":"a","label":"A"}]` + preferences + `}`)
+	}
+	for name, tc := range map[string]struct {
+		json    string
+		want    []string
+		invalid bool
+	}{
+		"absent means the defaults": {json: ``, want: DefaultLocales},
+		"empty section":             {json: `,"preferences":{}`, want: DefaultLocales},
+		"empty list":                {json: `,"preferences":{"locales":[]}`, want: DefaultLocales},
+		"a list":                    {json: `,"preferences":{"locales":["en","fr","pt-br"]}`, want: []string{"en", "fr", "pt-br"}},
+		"upper case":                {json: `,"preferences":{"locales":["EN"]}`, invalid: true},
+		"underscore":                {json: `,"preferences":{"locales":["pt_br"]}`, invalid: true},
+		"blank":                     {json: `,"preferences":{"locales":[""]}`, invalid: true},
+		"a word":                    {json: `,"preferences":{"locales":["english"]}`, invalid: true},
+		"duplicate":                 {json: `,"preferences":{"locales":["en","it","en"]}`, invalid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, err := ParsePolicy(policy(tc.json), func(string) string { return "" })
+			if (err != nil) != tc.invalid {
+				t.Fatalf("err = %v, invalid = %v", err, tc.invalid)
+			}
+			if !tc.invalid && !reflect.DeepEqual(p.Preferences.Locales, tc.want) {
+				t.Errorf("got %v, want %v", p.Preferences.Locales, tc.want)
+			}
+		})
+	}
+}
+
+func TestDefaultLocalesAreNotShared(t *testing.T) {
+	p, err := ParsePolicy([]byte(`{"apiClients":[{"clientId":"a","label":"A"}]}`), func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Preferences.Locales[0] = "xx"
+	if DefaultLocales[0] != "en" {
+		t.Errorf("DefaultLocales mutated: %v", DefaultLocales)
+	}
+}

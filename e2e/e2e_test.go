@@ -156,7 +156,7 @@ func TestSelfServiceNeedsAnInteractiveSession(t *testing.T) {
 	anna := login(t, "anna")
 	tok := createToken(t, anna, "t", map[string][]string{mobility: {"*"}})
 
-	for _, path := range []string{"/v1/me", "/v1/me/apps", "/v1/me/access", "/v1/apis", "/v1/me/tokens", "/v1/me/data"} {
+	for _, path := range []string{"/v1/me", "/v1/me/apps", "/v1/me/access", "/v1/apis", "/v1/me/tokens", "/v1/me/data", "/v1/me/preferences"} {
 		if r := call(t, "GET", iamURL+path, "", nil); r.Status != 401 {
 			t.Fatalf("%s without credentials: %d", path, r.Status)
 		}
@@ -650,6 +650,60 @@ func TestResolveNeedsAServiceKey(t *testing.T) {
 	}
 	if r := call(t, "POST", iamURL+"/v1/resolve", timeseriesKey, map[string]any{}); r.Status != 400 {
 		t.Fatalf("empty body: %d", r.Status)
+	}
+}
+
+func TestLocalePreference(t *testing.T) {
+	anna, bob := login(t, "anna"), login(t, "bob")
+	locale := func(session string) any {
+		var got map[string]any
+		wantStatus(t, call(t, "GET", iamURL+"/v1/me/preferences", session, nil), 200).decode(t, &got)
+		return got["locale"]
+	}
+	t.Cleanup(func() { call(t, "PUT", iamURL+"/v1/me/preferences", anna, map[string]any{"locale": nil}) })
+
+	if got := locale(anna); got != nil {
+		t.Fatalf("unset locale: %v", got)
+	}
+	wantStatus(t, call(t, "PUT", iamURL+"/v1/me/preferences", anna, map[string]any{"locale": "it"}), 200)
+	if got := locale(anna); got != "it" {
+		t.Fatalf("after put: %v", got)
+	}
+	var me map[string]any
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me", anna, nil), 200).decode(t, &me)
+	if me["locale"] != "it" {
+		t.Fatalf("/v1/me locale: %v", me["locale"])
+	}
+	if got := locale(bob); got != nil {
+		t.Fatalf("bob sees %v", got)
+	}
+
+	t.Run("is not reachable through user data", func(t *testing.T) {
+		var all map[string]any
+		wantStatus(t, call(t, "GET", iamURL+"/v1/me/data", anna, nil), 200).decode(t, &all)
+		if len(all) != 0 {
+			t.Fatalf("user data holds %v", all)
+		}
+	})
+
+	t.Run("input is validated", func(t *testing.T) {
+		for name, body := range map[string]any{
+			"unsupported":   map[string]any{"locale": "fr"},
+			"unknown field": map[string]any{"locale": "de", "theme": "dark"},
+			"omitted":       map[string]any{},
+		} {
+			if r := call(t, "PUT", iamURL+"/v1/me/preferences", anna, body); r.Status != 400 {
+				t.Fatalf("%s: %d %s", name, r.Status, r.Body)
+			}
+		}
+		if got := locale(anna); got != "it" {
+			t.Fatalf("a refused request changed the locale to %v", got)
+		}
+	})
+
+	wantStatus(t, call(t, "PUT", iamURL+"/v1/me/preferences", anna, map[string]any{"locale": nil}), 200)
+	if got := locale(anna); got != nil {
+		t.Fatalf("after clearing: %v", got)
 	}
 }
 

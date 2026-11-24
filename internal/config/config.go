@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,11 +47,21 @@ type Service struct {
 	Key string `json:"-"`
 }
 
+// Preferences configures the user settings the service validates itself.
+type Preferences struct {
+	// Languages a user may choose; each is a lower-case language tag such as
+	// "en" or "pt-br". Empty means DefaultLocales.
+	Locales []string `json:"locales"`
+}
+
+var DefaultLocales = []string{"en", "it", "de"}
+
 type Policy struct {
 	APIClients []APIClient `json:"apiClients"`
 	// Per API client, the roles every token inherits and cannot deselect.
 	InheritedRoles map[string][]string `json:"inheritedRoles"`
 	Services       []Service           `json:"services"`
+	Preferences    Preferences         `json:"preferences"`
 }
 
 type Config struct {
@@ -236,6 +247,9 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 			}
 		}
 	}
+	if err := p.Preferences.normalize(); err != nil {
+		return p, err
+	}
 	names := map[string]bool{}
 	for i := range p.Services {
 		s := &p.Services[i]
@@ -259,6 +273,26 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 		}
 	}
 	return p, nil
+}
+
+var localePattern = regexp.MustCompile(`^[a-z]{2,3}(-[a-z0-9]{2,8})*$`)
+
+func (p *Preferences) normalize() error {
+	if len(p.Locales) == 0 {
+		p.Locales = slices.Clone(DefaultLocales)
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, l := range p.Locales {
+		if !localePattern.MatchString(l) {
+			return fmt.Errorf("preferences.locales: %q is not a lower-case language tag such as \"en\" or \"pt-br\"", l)
+		}
+		if seen[l] {
+			return fmt.Errorf("preferences.locales: %q is listed twice", l)
+		}
+		seen[l] = true
+	}
+	return nil
 }
 
 var iconPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
