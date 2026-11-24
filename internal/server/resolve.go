@@ -181,15 +181,16 @@ func (s *Server) resolveAPIToken(r *http.Request, svc *config.Service, raw strin
 
 // resolveSession re-reads the user from Keycloak rather than trusting the
 // roles baked into the token, so a session and an API token of the same
-// user see role changes with the same delay.
+// user see role changes with the same delay. The user record, not the token,
+// says whether this is a service account: a client's token mappers decide
+// which claims it carries, so none of them can be relied on. A service
+// account resolves to the client principal POST /v1/token issues for it and
+// leaves no row in the users table.
 func (s *Server) resolveSession(r *http.Request, svc *config.Service, raw string) (resolution, error) {
 	ctx := r.Context()
 	sess, err := s.sessions.VerifyAnyAudience(ctx, raw)
 	if err != nil {
 		return resolution{Reason: "invalid"}, nil
-	}
-	if err := s.store.UpsertUser(ctx, sess.Subject, sess.Username, sess.Email); err != nil {
-		return resolution{}, err
 	}
 	user, err := s.dir.Identity(ctx, sess.Subject, false)
 	if errors.Is(err, keycloak.ErrNotFound) || (err == nil && !user.User.Enabled) {
@@ -198,7 +199,17 @@ func (s *Server) resolveSession(r *http.Request, svc *config.Service, raw string
 	if err != nil {
 		return resolution{}, err
 	}
-	p := &principal{Azp: sess.Azp, Audience: sess.Audience, Kind: "session", Subject: sess.Subject, Username: user.User.Username, Email: user.User.Email}
+	machine, err := s.dir.IsServiceAccount(ctx, sess.Azp, sess.Subject)
+	if err != nil {
+		return resolution{}, err
+	}
+	kind := "session"
+	if machine {
+		kind = "client"
+	} else if err := s.store.UpsertUser(ctx, sess.Subject, sess.Username, sess.Email); err != nil {
+		return resolution{}, err
+	}
+	p := &principal{Azp: sess.Azp, Audience: sess.Audience, Kind: kind, Subject: sess.Subject, Username: user.User.Username, Email: user.User.Email}
 	return s.issue(r, svc, p, user.Roles)
 }
 

@@ -145,9 +145,11 @@ func bearer(r *http.Request) string {
 
 type sessionKey struct{}
 
+const machineRefusal = "Service accounts cannot manage an account; sign in interactively."
+
 // session guards the self-service endpoints. They take an interactive
 // Keycloak login only: an API token must not be able to mint further tokens
-// or read its owner's private data.
+// or read its owner's private data, and a service account has no person.
 func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw := bearer(r)
@@ -161,7 +163,13 @@ func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 		}
 		sess, err := s.sessions.Verify(r.Context(), raw)
 		if err != nil {
+			if other, otherErr := s.sessions.VerifyAnyAudience(r.Context(), raw); otherErr == nil && s.refuseMachine(w, r, other) {
+				return
+			}
 			writeError(w, http.StatusUnauthorized, "invalid_token", "The session is invalid or expired.")
+			return
+		}
+		if s.refuseMachine(w, r, sess) {
 			return
 		}
 		if err := s.store.UpsertUser(r.Context(), sess.Subject, sess.Username, sess.Email); err != nil {
@@ -170,6 +178,20 @@ func (s *Server) session(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), sessionKey{}, sess)))
 	}
+}
+
+// refuseMachine answers 403 when the token belongs to a service account, or
+// 500 when that cannot be told; it reports whether it answered.
+func (s *Server) refuseMachine(w http.ResponseWriter, r *http.Request, sess keycloak.Session) bool {
+	machine, err := s.dir.IsServiceAccount(r.Context(), sess.Azp, sess.Subject)
+	if err != nil {
+		internalError(w, r, err)
+		return true
+	}
+	if machine {
+		writeError(w, http.StatusForbidden, "session_required", machineRefusal)
+	}
+	return machine
 }
 
 func sessionFrom(r *http.Request) keycloak.Session {

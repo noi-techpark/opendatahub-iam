@@ -104,6 +104,32 @@ func (a *Admin) UserByUsername(ctx context.Context, username string) (User, erro
 	return found[0], nil
 }
 
+// ServiceAccountUserID is the id of the user behind a client's service
+// account, or "" when the client is unknown or has none. Keycloak puts
+// nothing about this into a token or a user representation that can be relied
+// on: the client holds the link.
+func (a *Admin) ServiceAccountUserID(ctx context.Context, clientID string) (string, error) {
+	body, err := a.get(ctx, "/clients?clientId="+url.QueryEscape(clientID))
+	if err != nil {
+		return "", err
+	}
+	var found []struct {
+		ID                     string `json:"id"`
+		ServiceAccountsEnabled bool   `json:"serviceAccountsEnabled"`
+	}
+	if err := json.Unmarshal(body, &found); err != nil {
+		return "", err
+	}
+	if len(found) != 1 || !found[0].ServiceAccountsEnabled {
+		return "", nil
+	}
+	var user User
+	if err := a.getJSON(ctx, "/clients/"+found[0].ID+"/service-account-user", &user); err != nil {
+		return "", err
+	}
+	return user.ID, nil
+}
+
 func (a *Admin) clientUUID(ctx context.Context, clientID string) (string, error) {
 	a.mu.Lock()
 	uuid, ok := a.uuids[clientID]

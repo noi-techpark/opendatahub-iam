@@ -91,7 +91,9 @@ client ──(any credential)──▶ ingress ──forward-auth──▶ odh-i
    `auth-response-headers` annotations generate; Traefik `forwardAuth` and
    Envoy `ext_authz` work the same way.
 2. The service resolves the credential: a Keycloak token is verified and the
-   user re-read; an `odh_pat_` token is looked up, checked and intersected with
+   user re-read (a token whose subject is the service-account user of the
+   client it was issued to resolves to the `client` principal, not a user,
+   whatever claims its mappers add); an `odh_pat_` token is looked up, checked and intersected with
    the owner's roles; this service's own JWT is verified and passed through
    unchanged if its audience includes the target; no credential passes through
    as anonymous.
@@ -110,7 +112,10 @@ The JWT mirrors a Keycloak access token (`sub`, `typ`, `preferred_username`,
 `azp` passes through from Keycloak; API tokens use `IAM_KEYCLOAK_CLIENT_ID`
 (`odh-iam`). `aud` contains Keycloak's audiences plus the target API's,
 de-duplicated with the target last; API tokens carry only the target.
-It adds `odh_principal` (`session`, `client` or `api_token`),
+It adds `odh_principal` (`session` for a person, `client` for a machine,
+`api_token` for a personal API token; a Keycloak service-account token sent
+through the hook or `/v1/resolve` is a `client` and leaves no user row, with the same
+subject, username and roles as the JWT `POST /v1/token` issues for that client),
 `odh_token_id` and `odh_permissions` for services with `uma`. User data is
 never in the JWT. Hook JWTs live 60 s.
 
@@ -118,7 +123,8 @@ Machine clients call `POST /v1/token` with a `client_credentials` form grant
 and HTTP Basic or form credentials. Keycloak authenticates them; the service
 returns one JWT for all configured services, with their roles and UMA
 permissions, no user data, and a default lifetime of five minutes. It can be
-sent directly to an API or through the hook.
+sent directly to an API or through the hook. Self-service routes (`/v1/me*`,
+`/v1/apis`) refuse service accounts like API tokens: `403 session_required`.
 
 `cmd/demo-api` is a resource server in the three authorization styles the real
 APIs use. Its whole integration is `newAPI` and `authenticate`.

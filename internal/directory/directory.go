@@ -24,6 +24,7 @@ type Source interface {
 	UserByUsername(ctx context.Context, username string) (keycloak.User, error)
 	EffectiveClientRoles(ctx context.Context, userID, clientID string) ([]string, error)
 	AuthzSettings(ctx context.Context, clientID string) ([]byte, error)
+	ServiceAccountUserID(ctx context.Context, clientID string) (string, error)
 }
 
 // Identity is a user and the roles they hold on the API clients.
@@ -40,6 +41,8 @@ type Directory struct {
 
 	users    cache.Cache[Identity]
 	policies cache.Cache[*uma.Evaluator]
+	// Client id to the user of its service account ("" for none).
+	machines cache.Cache[string]
 
 	// Reading a UMA configuration takes a few hundred Keycloak calls; one
 	// reload at a time.
@@ -51,7 +54,8 @@ type Directory struct {
 // and stays local.
 func New(source Source, clients []string, ttl, policyTTL time.Duration,
 	users cache.Cache[Identity], policies cache.Cache[*uma.Evaluator]) *Directory {
-	return &Directory{source: source, clients: clients, ttl: ttl, policyTTL: policyTTL, users: users, policies: policies}
+	return &Directory{source: source, clients: clients, ttl: ttl, policyTTL: policyTTL, users: users, policies: policies,
+		machines: cache.NewMemory[string](256)}
 }
 
 // Identity returns the user and their roles, from the cache unless it has
@@ -82,6 +86,26 @@ func (d *Directory) Identity(ctx context.Context, userID string, fresh bool) (Id
 		logger.Get(ctx).Warn("user cache write failed", "err", err)
 	}
 	return id, nil
+}
+
+// IsServiceAccount reports whether userID is the service account of the
+// Keycloak client the token was issued to (its azp). The client's link to its
+// user decides, not the token's claims: a client's mappers choose those, and
+// a realm import need not define the mappers that mark a machine.
+func (d *Directory) IsServiceAccount(ctx context.Context, clientID, userID string) (bool, error) {
+	if clientID == "" || userID == "" {
+		return false, nil
+	}
+	linked, ok, err := d.machines.Get(ctx, clientID)
+	if err != nil || !ok {
+		if linked, err = d.source.ServiceAccountUserID(ctx, clientID); err != nil {
+			return false, err
+		}
+		if err := d.machines.Set(ctx, clientID, linked, d.ttl); err != nil {
+			logger.Get(ctx).Warn("service account cache write failed", "err", err)
+		}
+	}
+	return linked == userID, nil
 }
 
 // Lookup accepts a Keycloak id or a username, for operators who know a

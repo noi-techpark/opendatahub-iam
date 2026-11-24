@@ -21,8 +21,9 @@ import (
 )
 
 type fakeSource struct {
-	users map[string]keycloak.User
-	roles map[string][]string
+	machines map[string]string
+	users    map[string]keycloak.User
+	roles    map[string][]string
 }
 
 func (f fakeSource) User(_ context.Context, id string) (keycloak.User, error) {
@@ -39,6 +40,10 @@ func (f fakeSource) UserByUsername(context.Context, string) (keycloak.User, erro
 
 func (f fakeSource) EffectiveClientRoles(_ context.Context, userID, clientID string) ([]string, error) {
 	return f.roles[userID+"/"+clientID], nil
+}
+
+func (f fakeSource) ServiceAccountUserID(_ context.Context, clientID string) (string, error) {
+	return f.machines[clientID], nil
 }
 
 func (f fakeSource) AuthzSettings(context.Context, string) ([]byte, error) {

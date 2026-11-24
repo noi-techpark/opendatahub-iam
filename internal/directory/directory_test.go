@@ -12,9 +12,10 @@ import (
 )
 
 type fakeSource struct {
-	users map[string]keycloak.User
-	roles map[string][]string // userID/clientID
-	calls int
+	machines map[string]string // clientID/service account user
+	users    map[string]keycloak.User
+	roles    map[string][]string // userID/clientID
+	calls    int
 }
 
 func (f *fakeSource) User(_ context.Context, id string) (keycloak.User, error) {
@@ -38,6 +39,11 @@ func (f *fakeSource) UserByUsername(_ context.Context, username string) (keycloa
 		}
 	}
 	return keycloak.User{}, keycloak.ErrNotFound
+}
+
+func (f *fakeSource) ServiceAccountUserID(_ context.Context, clientID string) (string, error) {
+	f.calls++
+	return f.machines[clientID], nil
 }
 
 func (f *fakeSource) AuthzSettings(context.Context, string) ([]byte, error) {
@@ -120,5 +126,31 @@ func TestIdentitySurvivesABrokenCache(t *testing.T) {
 	d := New(src, nil, time.Minute, time.Minute, brokenCache{}, cache.NewMemory[*uma.Evaluator](1))
 	if _, err := d.Identity(context.Background(), "u1", false); err != nil {
 		t.Fatalf("a cache outage must not fail the lookup: %v", err)
+	}
+}
+
+func TestIsServiceAccountFollowsTheClientsLinkAndCaches(t *testing.T) {
+	src := &fakeSource{machines: map[string]string{"seed": "sa-user"}}
+	d := newTestDirectory(src)
+	ctx := context.Background()
+
+	cases := []struct {
+		name, client, user string
+		want               bool
+	}{
+		{"service account of its client", "seed", "sa-user", true},
+		{"person using a client that has a service account", "seed", "anna", false},
+		{"client without a service account", "backoffice", "anna", false},
+		{"no client", "", "sa-user", false},
+	}
+	for _, c := range cases {
+		got, err := d.IsServiceAccount(ctx, c.client, c.user)
+		if err != nil || got != c.want {
+			t.Errorf("%s: %v %v", c.name, got, err)
+		}
+	}
+	before := src.calls
+	if got, _ := d.IsServiceAccount(ctx, "seed", "sa-user"); !got || src.calls != before {
+		t.Errorf("second lookup reached Keycloak: %d calls more", src.calls-before)
 	}
 }
