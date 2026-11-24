@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/noi-techpark/opendatahub-iam/internal/config"
 	"github.com/noi-techpark/opendatahub-iam/internal/grants"
 	"github.com/noi-techpark/opendatahub-iam/internal/store"
 	"github.com/noi-techpark/opendatahub-iam/internal/token"
@@ -46,10 +47,13 @@ type meView struct {
 }
 
 type appView struct {
-	ID    string  `json:"id"`
-	Label string  `json:"label"`
-	URL   string  `json:"url"`
-	Icon  *string `json:"icon"`
+	ID          string            `json:"id"`
+	Label       string            `json:"label"`
+	URL         string            `json:"url"`
+	Icon        *string           `json:"icon"`
+	Description map[string]string `json:"description"`
+	// Open tools need no role; the others are listed because the user holds one.
+	Open bool `json:"open"`
 }
 
 type apiListing struct {
@@ -106,21 +110,31 @@ func (s *Server) listAPIs(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// appViews lists the tools of the API clients on which the user holds at
+// appViews lists the open tools, then the tools of the API clients on which the user holds at
 // least one role.
 func (s *Server) appViews(held grants.Roles) []appView {
 	views := []appView{}
+	for _, t := range s.cfg.Tools {
+		views = append(views, toolView(t.ID, t, true))
+	}
 	for _, api := range s.cfg.APIClients {
 		if api.Tool == nil || len(held[api.ClientID]) == 0 {
 			continue
 		}
-		view := appView{ID: api.ClientID, Label: api.Tool.Label, URL: api.Tool.URL}
-		if api.Tool.Icon != "" {
-			view.Icon = &api.Tool.Icon
-		}
-		views = append(views, view)
+		views = append(views, toolView(api.ClientID, *api.Tool, false))
 	}
 	return views
+}
+
+func toolView(id string, t config.Tool, open bool) appView {
+	view := appView{ID: id, Label: t.Label, URL: t.URL, Description: t.Description, Open: open}
+	if view.Description == nil {
+		view.Description = map[string]string{}
+	}
+	if t.Icon != "" {
+		view.Icon = &t.Icon
+	}
+	return view
 }
 
 // apiViews lists the API clients the user holds roles on.

@@ -20,12 +20,17 @@ type APIClient struct {
 	Tool     *Tool  `json:"tool,omitempty"`
 }
 
-// Tool is the application behind an API client: the console links to it for
-// users who hold a role on the client, drawn with the named icon.
+// Tool is an application the console links to, drawn with the named icon. Behind an API client
+// it is listed for users who hold a role on the client; in Policy.Tools it is open to every
+// signed-in user.
 type Tool struct {
+	// ID names an open tool; a tool behind an API client is named by the client.
+	ID    string `json:"id,omitempty"`
 	Label string `json:"label"`
 	URL   string `json:"url"`
 	Icon  string `json:"icon,omitempty"`
+	// Description per language tag, shown under the tool's name.
+	Description map[string]string `json:"description,omitempty"`
 }
 
 type FlatRoleClaim struct {
@@ -58,6 +63,8 @@ var DefaultLocales = []string{"en", "it", "de"}
 
 type Policy struct {
 	APIClients []APIClient `json:"apiClients"`
+	// Tools every signed-in user may open, such as the databrowser; they need no role.
+	Tools []Tool `json:"tools"`
 	// Per API client, the roles every token inherits and cannot deselect.
 	InheritedRoles map[string][]string `json:"inheritedRoles"`
 	Services       []Service           `json:"services"`
@@ -232,10 +239,21 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 		if a.ClientID == "" || a.ClientID == "*" {
 			return p, fmt.Errorf("invalid api client id %q", a.ClientID)
 		}
-		if err := validateTool(a); err != nil {
-			return p, err
+		if a.Tool != nil {
+			if err := validateTool("api client "+a.ClientID, *a.Tool); err != nil {
+				return p, err
+			}
 		}
 		known[a.ClientID] = true
+	}
+	for _, t := range p.Tools {
+		if !toolIDPattern.MatchString(t.ID) || known[t.ID] {
+			return p, fmt.Errorf("tools: id %q must be a kebab-case name used by no api client or other tool", t.ID)
+		}
+		if err := validateTool("tool "+t.ID, t); err != nil {
+			return p, err
+		}
+		known[t.ID] = true
 	}
 	for c, roles := range p.InheritedRoles {
 		if !known[c] {
@@ -297,20 +315,23 @@ func (p *Preferences) normalize() error {
 
 var iconPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
 
-func validateTool(a APIClient) error {
-	t := a.Tool
-	if t == nil {
-		return nil
-	}
+var toolIDPattern = regexp.MustCompile(`^[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+
+func validateTool(name string, t Tool) error {
 	if strings.TrimSpace(t.Label) == "" {
-		return fmt.Errorf("api client %s: tool label is required", a.ClientID)
+		return fmt.Errorf("%s: tool label is required", name)
 	}
 	u, err := url.Parse(t.URL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
-		return fmt.Errorf("api client %s: tool url %q must be an absolute http or https URL", a.ClientID, t.URL)
+		return fmt.Errorf("%s: tool url %q must be an absolute http or https URL", name, t.URL)
 	}
 	if t.Icon != "" && !iconPattern.MatchString(t.Icon) {
-		return fmt.Errorf("api client %s: tool icon %q must be a lower-case name of at most 32 characters (a-z, 0-9, '-')", a.ClientID, t.Icon)
+		return fmt.Errorf("%s: tool icon %q must be a lower-case name of at most 32 characters (a-z, 0-9, '-')", name, t.Icon)
+	}
+	for lang, text := range t.Description {
+		if !localePattern.MatchString(lang) || strings.TrimSpace(text) == "" {
+			return fmt.Errorf("%s: description needs a language tag and a text, got %q", name, lang)
+		}
 	}
 	return nil
 }

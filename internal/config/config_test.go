@@ -43,6 +43,31 @@ func TestOrigins(t *testing.T) {
 	}
 }
 
+func TestParsePolicyOpenTools(t *testing.T) {
+	for name, tc := range map[string]struct {
+		tools   string
+		invalid bool
+	}{
+		"an open tool":              {tools: `[{"id":"databrowser","label":"Data Browser","url":"https://databrowser.example.org","icon":"table","description":{"en":"Browse"}}]`},
+		"no tools":                  {tools: `[]`},
+		"no id":                     {tools: `[{"label":"T","url":"https://a.example.org"}]`, invalid: true},
+		"id not kebab-case":         {tools: `[{"id":"Data_Browser","label":"T","url":"https://a.example.org"}]`, invalid: true},
+		"id of an api client":       {tools: `[{"id":"a","label":"T","url":"https://a.example.org"}]`, invalid: true},
+		"id twice":                  {tools: `[{"id":"t","label":"T","url":"https://a.example.org"},{"id":"t","label":"U","url":"https://b.example.org"}]`, invalid: true},
+		"javascript url":            {tools: `[{"id":"t","label":"T","url":"javascript:alert(1)"}]`, invalid: true},
+		"description without a tag": {tools: `[{"id":"t","label":"T","url":"https://a.example.org","description":{"":"x"}}]`, invalid: true},
+		"empty description":         {tools: `[{"id":"t","label":"T","url":"https://a.example.org","description":{"en":" "}}]`, invalid: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			raw := []byte(`{"apiClients":[{"clientId":"a","label":"A"}],"tools":` + tc.tools + `}`)
+			_, err := ParsePolicy(raw, func(string) string { return "" })
+			if (err != nil) != tc.invalid {
+				t.Fatalf("err = %v, invalid = %v", err, tc.invalid)
+			}
+		})
+	}
+}
+
 func TestParsePolicyTools(t *testing.T) {
 	policy := func(client string) []byte {
 		return []byte(`{"apiClients":[` + client + `]}`)

@@ -41,6 +41,24 @@ config:
         label: Catalog backoffice
         url: https://backoffice.opendatahub.testingmachine.eu/catalog
         icon: database
+  # Open to every signed-in user; they need no role.
+  tools:
+    - id: databrowser
+      label: Data Browser
+      url: https://databrowser.opendatahub.testingmachine.eu
+      icon: table
+      description:
+        en: "Search, filter and explore regularly updated Open Data in machine-readable formats."
+        it: "Cerca, filtra ed esplora Open Data aggiornati regolarmente in formati leggibili dalle macchine."
+        de: "Regelmäßig aktualisierte Open Data in maschinenlesbaren Formaten suchen, filtern und erkunden."
+    - id: analytics
+      label: Analytics
+      url: https://analytics.opendatahub.testingmachine.eu
+      icon: chart-line
+      description:
+        en: "Near-real time and historical data from sensors and stations, in context."
+        it: "Dati quasi in tempo reale e storici di sensori e stazioni, nel loro contesto."
+        de: "Echtzeitnahe und historische Daten von Sensoren und Stationen, im Zusammenhang."
 
 secrets:
   databaseUrl: ""

@@ -21,6 +21,30 @@
       }
     }
   ],
+  "tools": [
+    {
+      "id": "databrowser",
+      "label": "Data Browser",
+      "url": "https://databrowser.opendatahub.com",
+      "icon": "table",
+      "description": {
+        "en": "Search, filter and explore regularly updated Open Data in machine-readable formats.",
+        "it": "Cerca, filtra ed esplora Open Data aggiornati regolarmente in formati leggibili dalle macchine.",
+        "de": "Regelmäßig aktualisierte Open Data in maschinenlesbaren Formaten suchen, filtern und erkunden."
+      }
+    },
+    {
+      "id": "analytics",
+      "label": "Analytics",
+      "url": "https://analytics.opendatahub.com",
+      "icon": "chart-line",
+      "description": {
+        "en": "Near-real time and historical data from sensors and stations, in context.",
+        "it": "Dati quasi in tempo reale e storici di sensori e stazioni, nel loro contesto.",
+        "de": "Echtzeitnahe und historische Daten von Sensoren und Stationen, im Zusammenhang."
+      }
+    }
+  ],
   "inheritedRoles": {
     "odh-mobility-v2": ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"],
     "odh-api-core": ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]

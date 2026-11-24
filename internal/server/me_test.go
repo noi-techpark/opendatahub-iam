@@ -58,7 +58,9 @@ func testServer() *Server {
 		{ClientID: "odh-api-core", Label: "Content API"},
 	}
 	policy := config.Policy{
-		APIClients:     clients,
+		APIClients: clients,
+		Tools: []config.Tool{{ID: "databrowser", Label: "Data Browser", URL: "https://databrowser.example.org", Icon: "table",
+			Description: map[string]string{"en": "Browse the data", "de": "Daten durchsuchen"}}},
 		InheritedRoles: map[string][]string{"odh-mobility-v2": {"ODH_ROLE_BASIC"}},
 		Preferences:    config.Preferences{Locales: config.DefaultLocales},
 	}
@@ -140,15 +142,17 @@ func TestMeIsIdentityOnly(t *testing.T) {
 	}
 }
 
-func TestMyAppsListsToolsWhereTheUserHoldsARole(t *testing.T) {
+func TestMyAppsListsOpenToolsAndToolsWhereTheUserHoldsARole(t *testing.T) {
 	s := testServer()
+	open := appView{ID: "databrowser", Label: "Data Browser", URL: "https://databrowser.example.org", Icon: ptr("table"),
+		Description: map[string]string{"en": "Browse the data", "de": "Daten durchsuchen"}, Open: true}
 	for name, tc := range map[string]struct {
 		subject string
 		want    []appView
 	}{
-		"roles on a tool and an API": {"editor", []appView{{"opendatahub-catalog", "Catalog backoffice", "https://backoffice.example.org/catalog", nil}}},
-		"no roles at all":            {"user", []appView{}},
-		"a tool with an icon":        {"api", []appView{{"opendatahub-parking-control-tower", "Parking control tower", "http://localhost:3100", ptr("car")}}},
+		"roles on a tool and an API": {"editor", []appView{open, {ID: "opendatahub-catalog", Label: "Catalog backoffice", URL: "https://backoffice.example.org/catalog", Description: map[string]string{}}}},
+		"no roles at all":            {"user", []appView{open}},
+		"a tool with an icon":        {"api", []appView{open, {ID: "opendatahub-parking-control-tower", Label: "Parking control tower", URL: "http://localhost:3100", Icon: ptr("car"), Description: map[string]string{}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, raw := decoded[[]appView](t, asUser(s, s.myApps, tc.subject))
@@ -159,11 +163,10 @@ func TestMyAppsListsToolsWhereTheUserHoldsARole(t *testing.T) {
 	}
 
 	_, raw := decoded[[]appView](t, asUser(s, s.myApps, "editor"))
-	if want := `[{"id":"opendatahub-catalog","label":"Catalog backoffice","url":"https://backoffice.example.org/catalog","icon":null}]`; raw != want+"\n" {
+	want := `[{"id":"databrowser","label":"Data Browser","url":"https://databrowser.example.org","icon":"table","description":{"de":"Daten durchsuchen","en":"Browse the data"},"open":true},` +
+		`{"id":"opendatahub-catalog","label":"Catalog backoffice","url":"https://backoffice.example.org/catalog","icon":null,"description":{},"open":false}]`
+	if raw != want+"\n" {
 		t.Errorf("wire form %q, want %q", raw, want)
-	}
-	if _, raw := decoded[[]appView](t, asUser(s, s.myApps, "user")); raw != "[]\n" {
-		t.Errorf("a user without roles gets %q, want []", raw)
 	}
 }
 

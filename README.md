@@ -195,7 +195,7 @@ mint tokens nor read its owner's data.
 |---|---|
 | `GET /v1/me` | identity: `id`, `username`, `name`, `email`, `locale` (the user's language, `null` while unset) |
 | `GET` `PUT /v1/me/preferences` | the user's settings, `{"locale": "en" \| "it" \| "de" \| null}`; `PUT` replaces them: the `locale` key is required, a value outside `preferences.locales` or an unknown field is a 400, `null` clears it. Stored here, never written to Keycloak |
-| `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon}]` for the `apiClients` entries that have a `tool` and on which the user holds a role; `id` is the client id, `label`, `url` and `icon` are the tool's, `icon` a short name or `null` |
+| `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon, description, open}]`, first the open `tools` (`open: true`), then the `apiClients` entries that have a `tool` and on which the user holds a role (`id` is the client id); `icon` a short name or `null`, `description` a map of language tag to text (may be empty) |
 | `GET /v1/me/access` | current roles per API client, `[{clientId, label, roles: [{name, inherited}]}]`; only the clients where the user holds a role |
 | `GET /v1/apis` | every configured API client a token can be scoped to, `[{clientId, label}]` |
 | `GET /v1/me/tokens` | active tokens, with what each carries now |
@@ -286,6 +286,12 @@ required, `icon` is optional (a short lower-case name such as `database`, which
 the frontend maps to a glyph). `/v1/me/apps` lists the tool, under its own
 label, for users who hold a role on the client; `/v1/me/access` and `/v1/apis`
 show the API's `label`. An entry without a tool is an API only.
+
+The top-level `tools` list holds the applications every signed-in user may open,
+such as the databrowser and analytics: `{id, label, url, icon, description}`,
+with a kebab-case `id` that no API client uses. They need no role. Any tool may
+carry `description`, a map of language tag to text that the console shows under
+the tool's name.
 
 ### Logs, traces, metrics
 
