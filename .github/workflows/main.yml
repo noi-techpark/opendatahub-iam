@@ -1,0 +1,118 @@
+name: CI/CD
+
+on:
+  push:
+  pull_request:
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+  TAG: ${{ github.sha }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  # Image and deploys stay off until the repository variable DEPLOY_ENABLED is
+  # 'true'. test deploys from main, prod from the prod branch.
+  image:
+    runs-on: ubuntu-24.04
+    needs: test
+    if: vars.DEPLOY_ENABLED == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prod')
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+
+  deploy-test:
+    runs-on: ubuntu-24.04
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    needs: [test, image]
+    environment: test
+    concurrency: deploy-test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Customize test.yaml
+        env:
+          IAM_DATABASE_URL: ${{ secrets.IAM_DATABASE_URL }}
+          IAM_KEYCLOAK_CLIENT_SECRET: ${{ secrets.IAM_KEYCLOAK_CLIENT_SECRET }}
+          IAM_SERVICE_KEY_TIMESERIES: ${{ secrets.IAM_SERVICE_KEY_TIMESERIES }}
+          IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
+          IAM_SERVICE_KEY_CATALOG: ${{ secrets.IAM_SERVICE_KEY_CATALOG }}
+        run: |
+          yq -i '.image.repository = strenv(IMAGE)' deploy/chart/test.yaml
+          yq -i '.image.tag = strenv(TAG)' deploy/chart/test.yaml
+
+          yq -i '.secrets.databaseUrl = strenv(IAM_DATABASE_URL)' deploy/chart/test.yaml
+          yq -i '.secrets.keycloakClientSecret = strenv(IAM_KEYCLOAK_CLIENT_SECRET)' deploy/chart/test.yaml
+          yq -i '.secrets.serviceKeyTimeseries = strenv(IAM_SERVICE_KEY_TIMESERIES)' deploy/chart/test.yaml
+          yq -i '.secrets.serviceKeyContent = strenv(IAM_SERVICE_KEY_CONTENT)' deploy/chart/test.yaml
+          yq -i '.secrets.serviceKeyCatalog = strenv(IAM_SERVICE_KEY_CATALOG)' deploy/chart/test.yaml
+
+      - name: Deploy on cluster
+        uses: noi-techpark/github-actions/helm-deploy@v3
+        with:
+          k8s-name: odh-iam
+          k8s-namespace: core
+          chart-path: deploy/chart/odh-iam
+          values-file: deploy/chart/test.yaml
+          aws-access-key-id: ${{ secrets[vars.AWS_KEY_ID] }}
+          aws-secret-access-key: ${{ secrets[vars.AWS_KEY_SECRET] }}
+          aws-eks-cluster-name: aws-main-eu-01
+          aws-region: eu-west-1
+
+  deploy-prod:
+    runs-on: ubuntu-24.04
+    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/prod'
+    needs: [test, image]
+    environment: prod
+    concurrency: deploy-prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Customize prod.yaml
+        env:
+          IAM_DATABASE_URL: ${{ secrets.IAM_DATABASE_URL }}
+          IAM_KEYCLOAK_CLIENT_SECRET: ${{ secrets.IAM_KEYCLOAK_CLIENT_SECRET }}
+          IAM_SERVICE_KEY_TIMESERIES: ${{ secrets.IAM_SERVICE_KEY_TIMESERIES }}
+          IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
+          IAM_SERVICE_KEY_CATALOG: ${{ secrets.IAM_SERVICE_KEY_CATALOG }}
+        run: |
+          yq -i '.image.repository = strenv(IMAGE)' deploy/chart/prod.yaml
+          yq -i '.image.tag = strenv(TAG)' deploy/chart/prod.yaml
+
+          yq -i '.secrets.databaseUrl = strenv(IAM_DATABASE_URL)' deploy/chart/prod.yaml
+          yq -i '.secrets.keycloakClientSecret = strenv(IAM_KEYCLOAK_CLIENT_SECRET)' deploy/chart/prod.yaml
+          yq -i '.secrets.serviceKeyTimeseries = strenv(IAM_SERVICE_KEY_TIMESERIES)' deploy/chart/prod.yaml
+          yq -i '.secrets.serviceKeyContent = strenv(IAM_SERVICE_KEY_CONTENT)' deploy/chart/prod.yaml
+          yq -i '.secrets.serviceKeyCatalog = strenv(IAM_SERVICE_KEY_CATALOG)' deploy/chart/prod.yaml
+
+      - name: Deploy on cluster
+        uses: noi-techpark/github-actions/helm-deploy@v3
+        with:
+          k8s-name: odh-iam
+          k8s-namespace: core
+          chart-path: deploy/chart/odh-iam
+          values-file: deploy/chart/prod.yaml
+          aws-access-key-id: ${{ secrets[vars.AWS_KEY_ID] }}
+          aws-secret-access-key: ${{ secrets[vars.AWS_KEY_SECRET] }}
+          aws-eks-cluster-name: aws-main-eu-01
+          aws-region: eu-west-1

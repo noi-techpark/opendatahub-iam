@@ -66,6 +66,9 @@ func (s *Server) Handler() http.Handler {
 	})
 	self := func(next http.HandlerFunc) http.Handler { return limited(s.session(next)) }
 	mux.Handle("GET /v1/me", self(s.me))
+	mux.Handle("GET /v1/me/apps", self(s.myApps))
+	mux.Handle("GET /v1/me/access", self(s.myAccess))
+	mux.Handle("GET /v1/apis", self(s.listAPIs))
 	mux.Handle("GET /v1/me/tokens", self(s.listTokens))
 	mux.Handle("POST /v1/me/tokens", self(s.createToken))
 	mux.Handle("DELETE /v1/me/tokens/{id}", self(s.revokeToken))
@@ -82,7 +85,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/forward-auth/{service}", s.forwardAuth)
 
 	mux.Handle("GET /", s.console())
-	return instrument(mux)
+	return instrument(cors(s.cfg.CORSOrigins, mux))
 }
 
 // console serves the embedded UI. The page handles session tokens and freshly

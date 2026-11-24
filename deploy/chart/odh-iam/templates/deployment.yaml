@@ -13,6 +13,9 @@ spec:
       annotations:
         checksum/config: {{ .Values.config | toJson | sha256sum }}
     spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
       containers:
         - name: iam
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"

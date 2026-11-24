@@ -6,11 +6,19 @@ image:
   pullPolicy: Always
 
 # Secret with keys databaseUrl, keycloakClientSecret and one
-# serviceKey<Name> per service below; created outside the chart.
+# serviceKey<Name> per service below. Either created outside the chart or
+# rendered from `secrets` below, which the deploy workflow fills (yq) from
+# repository secrets; values committed here stay empty. Every service below
+# needs its serviceKey<Name> key in that Secret (the Deployment reads it at
+# start): an existing Secret created outside the chart must gain
+# serviceKeyCatalog before this version rolls out, or the pods fail to start.
 secretName: odh-iam
+secrets: {}
 # Secret whose keys are *.pem files, mounted as the signing key directory;
 # the file sorting last signs, so name them by date. Created outside the chart.
 signingKeySecretName: odh-iam-signing-key
+
+imagePullSecrets: []
 
 ingress:
   host: account.scw.opendatahub.testingmachine.eu
@@ -37,6 +45,10 @@ config:
       label: Timeseries API
     - clientId: odh-api-core
       label: Content API
+    # A client with a tool is also an application: /v1/me/apps links to it for
+    # users who hold a role on the client. The environment values files set the url.
+    - clientId: opendatahub-catalog
+      label: Catalog
   inheritedRoles:
     odh-mobility-v2: ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]
     odh-api-core: ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"]
@@ -51,6 +63,10 @@ config:
       clients: [odh-api-core]
       flatRoleClaim: { claim: role, client: odh-api-core }
       uma: [odh-tourism-api]
+    - name: catalog
+      keyEnv: IAM_SERVICE_KEY_CATALOG
+      audience: opendatahub-catalog
+      clients: [opendatahub-catalog]
 
 resources:
   requests: { cpu: 50m, memory: 64Mi }

@@ -3,7 +3,9 @@ package config
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +16,15 @@ import (
 type APIClient struct {
 	ClientID string `json:"clientId"`
 	Label    string `json:"label"`
+	Tool     *Tool  `json:"tool,omitempty"`
+}
+
+// Tool is the application behind an API client: the console links to it for
+// users who hold a role on the client, drawn with the named icon.
+type Tool struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+	Icon  string `json:"icon,omitempty"`
 }
 
 type FlatRoleClaim struct {
@@ -60,6 +71,9 @@ type Config struct {
 	// Directory of *.pem keys; the one sorting last signs, all are published.
 	SigningKeysDir string
 	DemoAPIURL     string
+	// Exact browser origins that may call the self-service routes; empty
+	// means no CORS.
+	CORSOrigins []string
 
 	CacheTTL       time.Duration
 	PolicyTTL      time.Duration
@@ -106,6 +120,34 @@ func duration(key string, fallback time.Duration) (time.Duration, error) {
 	return d, nil
 }
 
+// origins reads a comma-separated list of exact origins (scheme, host and
+// optional port), so a typo cannot silently open a wider set. Browsers send
+// the origin lower-case and without a default port, and the match is exact,
+// so a value in any other spelling would leave CORS closed without a sign;
+// it is rejected instead.
+func origins(key string) ([]string, error) {
+	var out []string
+	for _, raw := range strings.Split(os.Getenv(key), ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+			u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return nil, fmt.Errorf("%s: %q is not an origin such as https://console.example.org", key, raw)
+		}
+		if raw != strings.ToLower(raw) {
+			return nil, fmt.Errorf("%s: %q must be lower-case, as browsers send it", key, raw)
+		}
+		if p := u.Port(); (u.Scheme == "http" && p == "80") || (u.Scheme == "https" && p == "443") || strings.HasSuffix(u.Host, ":") {
+			return nil, fmt.Errorf("%s: %q must omit the default port, as browsers send it", key, raw)
+		}
+		out = append(out, raw)
+	}
+	return out, nil
+}
+
 func Load() (Config, error) {
 	c := Config{
 		Listen:               env("IAM_LISTEN", ":4010"),
@@ -125,6 +167,9 @@ func Load() (Config, error) {
 		env("IAM_KEYCLOAK_ISSUER", c.KeycloakURL+"/realms/"+c.KeycloakRealm), "/")
 
 	var err error
+	if c.CORSOrigins, err = origins("IAM_CORS_ORIGINS"); err != nil {
+		return c, err
+	}
 	if c.CacheTTL, err = duration("IAM_CACHE_TTL", 15*time.Second); err != nil {
 		return c, err
 	}
@@ -176,6 +221,9 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 		if a.ClientID == "" || a.ClientID == "*" {
 			return p, fmt.Errorf("invalid api client id %q", a.ClientID)
 		}
+		if err := validateTool(a); err != nil {
+			return p, err
+		}
 		known[a.ClientID] = true
 	}
 	for c, roles := range p.InheritedRoles {
@@ -211,6 +259,26 @@ func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {
 		}
 	}
 	return p, nil
+}
+
+var iconPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+func validateTool(a APIClient) error {
+	t := a.Tool
+	if t == nil {
+		return nil
+	}
+	if strings.TrimSpace(t.Label) == "" {
+		return fmt.Errorf("api client %s: tool label is required", a.ClientID)
+	}
+	u, err := url.Parse(t.URL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil {
+		return fmt.Errorf("api client %s: tool url %q must be an absolute http or https URL", a.ClientID, t.URL)
+	}
+	if t.Icon != "" && !iconPattern.MatchString(t.Icon) {
+		return fmt.Errorf("api client %s: tool icon %q must be a lower-case name of at most 32 characters (a-z, 0-9, '-')", a.ClientID, t.Icon)
+	}
+	return nil
 }
 
 func (p Policy) APIClientIDs() []string {

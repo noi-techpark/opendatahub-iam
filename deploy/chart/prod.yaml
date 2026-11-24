@@ -1,0 +1,50 @@
+# Production environment values for the odh-iam chart.
+#
+# Non-secret configuration lives here (committed). Sensitive values are listed
+# under `secrets` with empty placeholders and are filled in at deploy time by
+# the GitHub Actions workflow (yq) from the repository secrets of the `prod`
+# environment, then rendered into the Secret the deployment reads.
+#
+# image.repository / image.tag are also overwritten by the workflow. The signing
+# key Secret (signingKeySecretName) is created in the cluster, not by this chart.
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/noi-techpark/opendatahub-iam
+  tag: latest
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: container-registry-r
+
+ingress:
+  host: account.opendatahub.com
+  className: nginx
+
+env:
+  IAM_PUBLIC_URL: https://account.opendatahub.com
+  IAM_KEYCLOAK_URL: https://auth.opendatahub.com/auth
+  IAM_KEYCLOAK_REALM: noi
+  IAM_CORS_ORIGINS: https://discovery.opendatahub.com,https://console.opendatahub.com,https://backoffice.opendatahub.com
+
+# Lists replace rather than merge, so the clients are repeated to add the url.
+config:
+  apiClients:
+    - clientId: odh-mobility-v2
+      label: Timeseries API
+    - clientId: odh-api-core
+      label: Content API
+    - clientId: opendatahub-catalog
+      label: Catalog
+      tool:
+        label: Catalog backoffice
+        url: https://backoffice.opendatahub.com/catalog
+        icon: database
+
+secrets:
+  databaseUrl: ""
+  keycloakClientSecret: ""
+  serviceKeyTimeseries: ""
+  serviceKeyContent: ""
+  serviceKeyCatalog: ""

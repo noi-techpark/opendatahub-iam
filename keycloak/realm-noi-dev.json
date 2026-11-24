@@ -1171,6 +1171,40 @@
           "attributes": {}
         }
       ],
+      "opendatahub-catalog": [
+        {
+          "name": "catalog-editor",
+          "clientRole": true
+        },
+        {
+          "name": "pipeline-viewer",
+          "clientRole": true
+        },
+        {
+          "name": "pipeline-operator",
+          "clientRole": true,
+          "composite": true,
+          "composites": {
+            "client": {
+              "opendatahub-catalog": [
+                "pipeline-viewer"
+              ]
+            }
+          }
+        },
+        {
+          "name": "pipeline-author",
+          "clientRole": true,
+          "composite": true,
+          "composites": {
+            "client": {
+              "opendatahub-catalog": [
+                "pipeline-operator"
+              ]
+            }
+          }
+        }
+      ],
       "odh-iam": [
         {
           "name": "iam-admin",
@@ -4563,6 +4597,16 @@
         "email"
       ],
       "protocolMappers": [],
+      "redirectUris": []
+    },
+    {
+      "clientId": "opendatahub-catalog",
+      "name": "OpenDataHub catalog",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
       "redirectUris": []
     },
     {

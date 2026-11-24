@@ -2,7 +2,24 @@
   "apiClients": [
     { "clientId": "odh-mobility-v2", "label": "Timeseries API" },
     { "clientId": "odh-api-core", "label": "Content API" },
-    { "clientId": "opendatahub-parking-control-tower", "label": "Parking control tower" }
+    {
+      "clientId": "opendatahub-parking-control-tower",
+      "label": "Parking control tower",
+      "tool": {
+        "label": "Parking control tower",
+        "url": "http://localhost:3100",
+        "icon": "car"
+      }
+    },
+    {
+      "clientId": "opendatahub-catalog",
+      "label": "Catalog",
+      "tool": {
+        "label": "Catalog backoffice",
+        "url": "http://backoffice.localhost:8800/catalog",
+        "icon": "database"
+      }
+    }
   ],
   "inheritedRoles": {
     "odh-mobility-v2": ["ODH_ROLE_BASIC", "ODH_ROLE_ADVANCED", "ODH_ROLE_PREMIUM", "ODH_ROLE_ADMIN"],
@@ -28,6 +45,12 @@
       "keyEnv": "IAM_SERVICE_KEY_PARKING",
       "audience": "opendatahub-parking-control-tower",
       "clients": ["opendatahub-parking-control-tower"]
+    },
+    {
+      "name": "catalog",
+      "keyEnv": "IAM_SERVICE_KEY_CATALOG",
+      "audience": "opendatahub-catalog",
+      "clients": ["opendatahub-catalog"]
     }
   ]
 }

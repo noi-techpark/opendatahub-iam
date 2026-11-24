@@ -45,6 +45,29 @@ USERS = {
 }
 
 
+# Not in the export: the catalog's client and the roles the engine and the
+# metadata API check, as the platform realm defines them.
+CATALOG_CLIENT = {
+    "clientId": "opendatahub-catalog",
+    "name": "OpenDataHub catalog",
+    "enabled": True,
+    "publicClient": True,
+    "standardFlowEnabled": False,
+    "directAccessGrantsEnabled": False,
+    "serviceAccountsEnabled": False,
+    "redirectUris": [],
+}
+
+CATALOG_ROLES = [
+    {"name": "catalog-editor", "clientRole": True},
+    {"name": "pipeline-viewer", "clientRole": True},
+    {"name": "pipeline-operator", "clientRole": True, "composite": True,
+     "composites": {"client": {"opendatahub-catalog": ["pipeline-viewer"]}}},
+    {"name": "pipeline-author", "clientRole": True, "composite": True,
+     "composites": {"client": {"opendatahub-catalog": ["pipeline-operator"]}}},
+]
+
+
 def strip_ids(node):
     if isinstance(node, dict):
         return {k: strip_ids(v) for k, v in node.items() if k not in ("id", "containerId")}
@@ -66,6 +89,7 @@ def main():
         c["redirectUris"] = []
         clients.append(c)
 
+    clients.append(CATALOG_CLIENT)
     clients.append({
         "clientId": "odh-iam",
         "name": "ODH identity service",
@@ -138,6 +162,7 @@ def main():
             "realm": [],
             "client": {
                 **{cid: strip_ids(src["roles"]["client"].get(cid, [])) for cid in API_CLIENTS},
+                "opendatahub-catalog": CATALOG_ROLES,
                 "odh-iam": [{"name": "iam-admin", "description": "May list and revoke any user's API tokens", "clientRole": True}],
             },
         },

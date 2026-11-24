@@ -37,11 +37,22 @@ type apiView struct {
 }
 
 type meView struct {
-	ID       string    `json:"id"`
-	Username string    `json:"username"`
-	Email    string    `json:"email"`
-	Name     string    `json:"name"`
-	APIs     []apiView `json:"apis"`
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
+	Name     string `json:"name"`
+}
+
+type appView struct {
+	ID    string  `json:"id"`
+	Label string  `json:"label"`
+	URL   string  `json:"url"`
+	Icon  *string `json:"icon"`
+}
+
+type apiListing struct {
+	ClientID string `json:"clientId"`
+	Label    string `json:"label"`
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
@@ -51,22 +62,75 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		internalError(w, r, err)
 		return
 	}
-	view := meView{
+	writeJSON(w, http.StatusOK, meView{
 		ID:       sess.Subject,
 		Username: id.User.Username,
 		Email:    id.User.Email,
 		Name:     strings.TrimSpace(id.User.FirstName + " " + id.User.LastName),
+	})
+}
+
+func (s *Server) myApps(w http.ResponseWriter, r *http.Request) {
+	id, err := s.dir.Identity(r.Context(), sessionFrom(r).Subject, false)
+	if err != nil {
+		internalError(w, r, err)
+		return
 	}
+	writeJSON(w, http.StatusOK, s.appViews(id.Roles))
+}
+
+func (s *Server) myAccess(w http.ResponseWriter, r *http.Request) {
+	id, err := s.dir.Identity(r.Context(), sessionFrom(r).Subject, false)
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.apiViews(id.Roles))
+}
+
+// listAPIs is what a console offers as token scopes: every API client, held
+// or not.
+func (s *Server) listAPIs(w http.ResponseWriter, _ *http.Request) {
+	out := make([]apiListing, len(s.cfg.APIClients))
+	for i, api := range s.cfg.APIClients {
+		out[i] = apiListing{api.ClientID, api.Label}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// appViews lists the tools of the API clients on which the user holds at
+// least one role.
+func (s *Server) appViews(held grants.Roles) []appView {
+	views := []appView{}
 	for _, api := range s.cfg.APIClients {
-		roles := slices.Clone(id.Roles[api.ClientID])
-		sort.Strings(roles)
-		a := apiView{ClientID: api.ClientID, Label: api.Label, Roles: []roleView{}}
-		for _, role := range roles {
-			a.Roles = append(a.Roles, roleView{role, s.rules.IsInherited(api.ClientID, role)})
+		if api.Tool == nil || len(held[api.ClientID]) == 0 {
+			continue
 		}
-		view.APIs = append(view.APIs, a)
+		view := appView{ID: api.ClientID, Label: api.Tool.Label, URL: api.Tool.URL}
+		if api.Tool.Icon != "" {
+			view.Icon = &api.Tool.Icon
+		}
+		views = append(views, view)
 	}
-	writeJSON(w, http.StatusOK, view)
+	return views
+}
+
+// apiViews lists the API clients the user holds roles on.
+func (s *Server) apiViews(held grants.Roles) []apiView {
+	views := []apiView{}
+	for _, api := range s.cfg.APIClients {
+		roles := slices.Clone(held[api.ClientID])
+		if len(roles) == 0 {
+			continue
+		}
+		sort.Strings(roles)
+		view := apiView{ClientID: api.ClientID, Label: api.Label, Roles: []roleView{}}
+		for _, role := range roles {
+			view.Roles = append(view.Roles, roleView{role, s.rules.IsInherited(api.ClientID, role)})
+		}
+		views = append(views, view)
+	}
+	return views
 }
 
 type tokenView struct {

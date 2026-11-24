@@ -25,17 +25,15 @@ import (
 
 func roleNames(t *testing.T, session, clientID string) (all, inherited []string) {
 	t.Helper()
-	var me struct {
-		APIs []struct {
-			ClientID string `json:"clientId"`
-			Roles    []struct {
-				Name      string `json:"name"`
-				Inherited bool   `json:"inherited"`
-			} `json:"roles"`
-		} `json:"apis"`
+	var access []struct {
+		ClientID string `json:"clientId"`
+		Roles    []struct {
+			Name      string `json:"name"`
+			Inherited bool   `json:"inherited"`
+		} `json:"roles"`
 	}
-	wantStatus(t, call(t, "GET", iamURL+"/v1/me", session, nil), 200).decode(t, &me)
-	for _, api := range me.APIs {
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/access", session, nil), 200).decode(t, &access)
+	for _, api := range access {
 		if api.ClientID != clientID {
 			continue
 		}
@@ -66,10 +64,82 @@ func TestIdentityShowsCurrentKeycloakRoles(t *testing.T) {
 		return reflect.DeepEqual(all, []string{"BDP_ADMIN", "ODH_ROLE_ADMIN"})
 	})
 
-	var raw map[string]any
-	wantStatus(t, call(t, "GET", iamURL+"/v1/me", walter, nil), 200).decode(t, &raw)
+	var raw []map[string]any
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/access", walter, nil), 200).decode(t, &raw)
 	if strings.Contains(string(mustJSON(t, raw)), "view-users") {
-		t.Fatal("a realm-management role leaked into the identity view")
+		t.Fatal("a realm-management role leaked into the access view")
+	}
+}
+
+func TestIdentityHoldsNoAPIs(t *testing.T) {
+	var me map[string]any
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me", login(t, "anna"), nil), 200).decode(t, &me)
+	if me["username"] != "anna" || me["id"] == "" || me["name"] != "Anna Pichler" {
+		t.Fatalf("identity: %v", me)
+	}
+	if _, ok := me["apis"]; ok {
+		t.Fatalf("/v1/me still carries apis: %v", me)
+	}
+}
+
+func TestAccessLeavesOutClientsWithoutRoles(t *testing.T) {
+	walter := login(t, "walter")
+	var access []struct {
+		ClientID string     `json:"clientId"`
+		Roles    []struct{} `json:"roles"`
+	}
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/access", walter, nil), 200).decode(t, &access)
+	for _, api := range access {
+		if len(api.Roles) == 0 {
+			t.Fatalf("/v1/me/access lists %s without roles", api.ClientID)
+		}
+	}
+
+	var apis []struct {
+		ClientID string `json:"clientId"`
+		Label    string `json:"label"`
+	}
+	wantStatus(t, call(t, "GET", iamURL+"/v1/apis", walter, nil), 200).decode(t, &apis)
+	if len(apis) <= len(access) {
+		t.Fatalf("/v1/apis lists %d clients, /v1/me/access %d; walter should lack roles on some", len(apis), len(access))
+	}
+	for _, api := range apis {
+		if api.ClientID == "" || api.Label == "" {
+			t.Fatalf("incomplete entry %+v", api)
+		}
+	}
+
+	var bob []any
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/access", login(t, "bob"), nil), 200).decode(t, &bob)
+	if bob == nil || len(bob) != 0 {
+		t.Fatalf("bob holds no roles but /v1/me/access answered %v", bob)
+	}
+}
+
+func TestAppsListToolsWhereTheUserHoldsARole(t *testing.T) {
+	type app struct {
+		ID    string  `json:"id"`
+		Label string  `json:"label"`
+		URL   string  `json:"url"`
+		Icon  *string `json:"icon"`
+	}
+	var anna []app
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/apps", login(t, "anna"), nil), 200).decode(t, &anna)
+	var found bool
+	for _, a := range anna {
+		if a.URL == "" || a.Label == "" {
+			t.Fatalf("an app without label or url: %+v", a)
+		}
+		found = found || a.ID == parking
+	}
+	if !found {
+		t.Fatalf("anna holds a role on the parking control tower, apps: %+v", anna)
+	}
+
+	var bob []app
+	wantStatus(t, call(t, "GET", iamURL+"/v1/me/apps", login(t, "bob"), nil), 200).decode(t, &bob)
+	if bob == nil || len(bob) != 0 {
+		t.Fatalf("bob holds no roles but /v1/me/apps answered %v", bob)
 	}
 }
 
@@ -86,7 +156,7 @@ func TestSelfServiceNeedsAnInteractiveSession(t *testing.T) {
 	anna := login(t, "anna")
 	tok := createToken(t, anna, "t", map[string][]string{mobility: {"*"}})
 
-	for _, path := range []string{"/v1/me", "/v1/me/tokens", "/v1/me/data"} {
+	for _, path := range []string{"/v1/me", "/v1/me/apps", "/v1/me/access", "/v1/apis", "/v1/me/tokens", "/v1/me/data"} {
 		if r := call(t, "GET", iamURL+path, "", nil); r.Status != 401 {
 			t.Fatalf("%s without credentials: %d", path, r.Status)
 		}

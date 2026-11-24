@@ -3,6 +3,7 @@ x-service-keys: &service-keys
   IAM_SERVICE_KEY_TIMESERIES: dev-timeseries-service-key
   IAM_SERVICE_KEY_CONTENT: dev-content-service-key
   IAM_SERVICE_KEY_PARKING: dev-parking-service-key
+  IAM_SERVICE_KEY_CATALOG: dev-catalog-service-key
 
 services:
   postgres:

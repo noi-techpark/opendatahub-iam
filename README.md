@@ -186,7 +186,10 @@ mint tokens nor read its owner's data.
 
 | | |
 |---|---|
-| `GET /v1/me` | identity and current roles per API |
+| `GET /v1/me` | identity: `id`, `username`, `name`, `email` |
+| `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon}]` for the `apiClients` entries that have a `tool` and on which the user holds a role; `id` is the client id, `label`, `url` and `icon` are the tool's, `icon` a short name or `null` |
+| `GET /v1/me/access` | current roles per API client, `[{clientId, label, roles: [{name, inherited}]}]`; only the clients where the user holds a role |
+| `GET /v1/apis` | every configured API client a token can be scoped to, `[{clientId, label}]` |
 | `GET /v1/me/tokens` | active tokens, with what each carries now |
 | `POST /v1/me/tokens` | `{name, grants, expiresInDays?}` → the secret, once |
 | `DELETE /v1/me/tokens/{id}` | revoke |
@@ -215,6 +218,10 @@ service's own client:
 | `GET /v1/admin/users/{user}/tokens` | active tokens of a user, by Keycloak id or username |
 | `DELETE /v1/admin/tokens/{id}` | revoke anyone's token; logged with operator, token and owner |
 
+Browser apps on `IAM_CORS_ORIGINS` may call `/v1/me` and everything under it,
+`GET /v1/apis`, and read the discovery document and keys; no other route
+answers CORS.
+
 Public: `/.well-known/openid-configuration`, `/.well-known/jwks.json`,
 `/healthz` (liveness), `/readyz` (readiness: the database answers).
 
@@ -237,6 +244,7 @@ routes are not limited.
 | `IAM_SESSION_AUDIENCE` | `odh-iam` | `aud` required on self-service calls |
 | `IAM_UI_CLIENT_ID` | `odh-iam-ui` | public client the console logs in with |
 | `IAM_SIGNING_KEYS_DIR` | `data/keys` | directory of RSA `*.pem` keys; the one sorting last signs, all are published; one is generated on first start |
+| `IAM_CORS_ORIGINS` | empty | comma-separated exact origins (`https://console.example.org`, lower-case, no default port) of browser apps allowed to call `/v1/me*` and the discovery and key documents; empty means no CORS. Bearer tokens only, so no credentials are allowed |
 | `IAM_CONFIG` | `config/dev.json` | API clients, inherited roles, services |
 | `IAM_CACHE_TTL` | `15s` | user and role cache |
 | `IAM_POLICY_TTL` | `60s` | UMA configuration cache |
@@ -251,6 +259,13 @@ routes are not limited.
 roles it sees, an optional flat role claim, and the UMA clients it needs
 evaluated. Service keys come from the environment variable named by `keyEnv`.
 Any service key can read any user data namespace by subject.
+
+An `apiClients` entry may carry a `tool`, `{label, url, icon}`: the application
+behind the API. `label` and `url` (absolute http or https, no credentials) are
+required, `icon` is optional (a short lower-case name such as `database`, which
+the frontend maps to a glyph). `/v1/me/apps` lists the tool, under its own
+label, for users who hold a role on the client; `/v1/me/access` and `/v1/apis`
+show the API's `label`. An entry without a tool is an API only.
 
 ### Logs, traces, metrics
 
@@ -281,6 +296,29 @@ logged with its stack and answered with a 500 JSON error. Nothing from the
   the service never writes to Keycloak.
 - A public client for the console, with PKCE and an audience mapper adding
   `IAM_SESSION_AUDIENCE` to its access tokens.
+
+## Environments
+
+`deploy/chart/test.yaml` and `prod.yaml` hold the non-secret values of the
+two environments (`account.opendatahub.testingmachine.eu` and
+`account.opendatahub.com`, Keycloak realm `noi` on the matching `auth.` host,
+CORS origins of the discovery, console and backoffice apps). Secrets are empty
+placeholders under `secrets`; `.github/workflows/main.yml` fills them with yq
+from the GitHub environment of the same name when it deploys: `main` goes to
+test, the `prod` branch to prod.
+
+Deploys are off until the repository variable `DEPLOY_ENABLED` is `true` and
+the `test` and `prod` environments hold their secrets (`IAM_DATABASE_URL`,
+`IAM_KEYCLOAK_CLIENT_SECRET`, `IAM_SERVICE_KEY_TIMESERIES`,
+`IAM_SERVICE_KEY_CONTENT`, `IAM_SERVICE_KEY_CATALOG`) and the `AWS_KEY_ID` and
+`AWS_KEY_SECRET` variables. Until then a push only runs the tests; the image
+is not built either.
+
+**Upgrade note.** The catalog service is in the chart's default `config`, so
+the Deployment now reads `serviceKeyCatalog` from the Secret. A release whose
+Secret was created outside the chart must gain that key (at least 16
+characters, the value of `IAM_SERVICE_KEY_CATALOG`) before upgrading; without
+it the pods cannot start.
 
 ## Before production
 
