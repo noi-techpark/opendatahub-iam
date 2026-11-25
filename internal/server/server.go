@@ -26,6 +26,7 @@ type Server struct {
 	cfg      config.Config
 	store    *store.Store
 	prefs    preferenceStore
+	data     dataStore
 	sessions *keycloak.Verifier
 	dir      *directory.Directory
 	issuer   *issuer.Issuer
@@ -42,6 +43,7 @@ func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *d
 		cfg:      cfg,
 		store:    st,
 		prefs:    st,
+		data:     st,
 		sessions: sessions,
 		dir:      dir,
 		issuer:   iss,

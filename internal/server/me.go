@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,15 @@ const (
 	maxNamespaces   = 32
 	maxDataBytes    = 64 << 10
 )
+
+// dataStore is the part of the store the user data routes use.
+type dataStore interface {
+	Data(ctx context.Context, userID string, namespaces []string) (map[string]json.RawMessage, error)
+	DataEntry(ctx context.Context, userID, namespace string) (json.RawMessage, int64, error)
+	CountData(ctx context.Context, userID string) (int, error)
+	PutData(ctx context.Context, userID, namespace string, data json.RawMessage, pre store.Precondition) (int64, error)
+	DeleteData(ctx context.Context, userID, namespace string) error
+}
 
 var namespacePattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 
@@ -279,7 +290,7 @@ func (s *Server) revokeToken(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listData(w http.ResponseWriter, r *http.Request) {
-	data, err := s.store.Data(r.Context(), sessionFrom(r).Subject, nil)
+	data, err := s.data.Data(r.Context(), sessionFrom(r).Subject, nil)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -302,16 +313,16 @@ func (s *Server) getData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.store.Data(r.Context(), sessionFrom(r).Subject, []string{ns})
+	value, version, err := s.data.DataEntry(r.Context(), sessionFrom(r).Subject, ns)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "Nothing stored under that namespace.")
+		return
+	}
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	value, found := data[ns]
-	if !found {
-		writeError(w, http.StatusNotFound, "not_found", "Nothing stored under that namespace.")
-		return
-	}
+	w.Header().Set("ETag", etag(version))
 	writeJSON(w, http.StatusOK, value)
 }
 
@@ -320,7 +331,7 @@ func (s *Server) getUserData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	data, err := s.store.Data(r.Context(), r.PathValue("subject"), []string{ns})
+	data, err := s.data.Data(r.Context(), r.PathValue("subject"), []string{ns})
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -333,9 +344,44 @@ func (s *Server) getUserData(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, value)
 }
 
+func etag(version int64) string { return `"` + strconv.FormatInt(version, 10) + `"` }
+
+// preconditionOf reads If-Match (an ETag from a GET, or * for "must exist") and
+// If-None-Match (* for "must not exist"). A malformed or contradictory header is
+// refused rather than ignored, so a client never believes it wrote safely when
+// it did not.
+func preconditionOf(r *http.Request) (store.Precondition, bool) {
+	var pre store.Precondition
+	match, none := strings.TrimSpace(r.Header.Get("If-Match")), strings.TrimSpace(r.Header.Get("If-None-Match"))
+	switch {
+	case match != "" && none != "":
+		return pre, false
+	case none != "":
+		pre.Absent = none == "*"
+		return pre, pre.Absent
+	case match == "*":
+		pre.Exists = true
+	case match != "":
+		raw, ok := strings.CutPrefix(match, `"`)
+		raw, ok2 := strings.CutSuffix(raw, `"`)
+		version, err := strconv.ParseInt(raw, 10, 64)
+		if !ok || !ok2 || err != nil || version < 1 {
+			return pre, false
+		}
+		pre.Version = &version
+	}
+	return pre, true
+}
+
 func (s *Server) putData(w http.ResponseWriter, r *http.Request) {
 	ns, ok := namespace(w, r)
 	if !ok {
+		return
+	}
+	pre, ok := preconditionOf(r)
+	if !ok {
+		writeError(w, http.StatusBadRequest, "invalid_precondition",
+			`If-Match takes an ETag from a GET or *, If-None-Match takes *; send one of them at most.`)
 		return
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxDataBytes+1))
@@ -350,13 +396,13 @@ func (s *Server) putData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	user := sessionFrom(r).Subject
-	existing, err := s.store.Data(r.Context(), user, []string{ns})
+	existing, err := s.data.Data(r.Context(), user, []string{ns})
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
 	if _, replacing := existing[ns]; !replacing {
-		n, err := s.store.CountData(r.Context(), user)
+		n, err := s.data.CountData(r.Context(), user)
 		if err != nil {
 			internalError(w, r, err)
 			return
@@ -366,10 +412,17 @@ func (s *Server) putData(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.store.PutData(r.Context(), user, ns, body); err != nil {
+	version, err := s.data.PutData(r.Context(), user, ns, body, pre)
+	if errors.Is(err, store.ErrPrecondition) {
+		writeError(w, http.StatusPreconditionFailed, "precondition_failed",
+			"The namespace changed since you read it; read it again and retry.")
+		return
+	}
+	if err != nil {
 		internalError(w, r, err)
 		return
 	}
+	w.Header().Set("ETag", etag(version))
 	writeJSON(w, http.StatusOK, json.RawMessage(body))
 }
 
@@ -378,7 +431,7 @@ func (s *Server) deleteData(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := s.store.DeleteData(r.Context(), sessionFrom(r).Subject, ns); err != nil {
+	if err := s.data.DeleteData(r.Context(), sessionFrom(r).Subject, ns); err != nil {
 		internalError(w, r, err)
 		return
 	}

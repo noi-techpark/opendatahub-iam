@@ -202,7 +202,7 @@ mint tokens nor read its owner's data.
 | `POST /v1/me/tokens` | `{name, grants, expiresInDays?}` → the secret, once |
 | `DELETE /v1/me/tokens/{id}` | revoke |
 | `GET /v1/me/data` | all namespaces |
-| `GET` `PUT` `DELETE /v1/me/data/{namespace}` | one JSON object per namespace, 64 KiB, 32 namespaces |
+| `GET` `PUT` `DELETE /v1/me/data/{namespace}` | one JSON object per namespace, 64 KiB, 32 namespaces; `GET` and `PUT` carry an `ETag` and `PUT` takes `If-Match` / `If-None-Match` (see below) |
 
 For the ingress and resource servers, with a service key:
 
@@ -267,6 +267,22 @@ routes are not limited.
 roles it sees, an optional flat role claim, and the UMA clients it needs
 evaluated. Service keys come from the environment variable named by `keyEnv`.
 Any service key can read any user data namespace by subject.
+
+User data is versioned, so a client can write only over what it read. Every
+namespace counts its writes from 1; `GET /v1/me/data/{namespace}` and a
+successful `PUT` answer with that count as a strong `ETag` (`"3"`). A `PUT`
+may send `If-Match: "3"` (write only if the version is still 3), `If-Match: *`
+(only if it exists) or `If-None-Match: *` (only if it does not exist, to create
+without overwriting a document another tab just created). If the condition
+does not hold nothing is written and the answer is 412 `precondition_failed`;
+the client reads again and decides. A malformed or contradictory header is a
+400. A `PUT` without either header still replaces unconditionally and bumps the
+version. The check is one SQL statement, so two writers holding the same
+version cannot both succeed. CORS allows both headers and exposes `ETag`. The
+version is the concurrency token, so a document needs no revision counter of
+its own. The console keeps its dashboard in `console.dashboard`: 64 KiB holds
+24 widgets of about 2.5 KB each, far above the 0.5 to 1 KB a widget normally
+takes, and a larger write is a 413.
 
 `preferences.locales` lists the languages a user may choose, as lower-case
 language tags (`"en"`, `"pt-br"`); absent or empty it is `["en", "it", "de"]`,

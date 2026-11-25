@@ -70,3 +70,43 @@ func TestLocale(t *testing.T) {
 		t.Errorf("unknown user: %v", err)
 	}
 }
+
+func TestDataVersionsAndPreconditions(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	const user = "store-test-data"
+	if err := st.UpsertUser(ctx, user, "data", ""); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = st.db.Exec(ctx, `delete from users where id = $1`, user) })
+	one := func() *int64 { v := int64(1); return &v }
+
+	if _, _, err := st.DataEntry(ctx, user, "doc"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("absent: %v", err)
+	}
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Version: one()}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("version on an absent namespace: %v", err)
+	}
+	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Absent: true}); err != nil || v != 1 {
+		t.Fatalf("create: %d, %v", v, err)
+	}
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":2}`), Precondition{Absent: true}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("create over an existing one: %v", err)
+	}
+	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":2}`), Precondition{Version: one()}); err != nil || v != 2 {
+		t.Fatalf("matching version: %d, %v", v, err)
+	}
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Version: one()}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("stale version: %v", err)
+	}
+	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Exists: true}); err != nil || v != 3 {
+		t.Fatalf("exists: %d, %v", v, err)
+	}
+	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":4}`), Precondition{}); err != nil || v != 4 {
+		t.Fatalf("unconditional: %d, %v", v, err)
+	}
+	data, v, err := st.DataEntry(ctx, user, "doc")
+	if err != nil || v != 4 || string(data) != `{"a": 4}` {
+		t.Fatalf("read back: %s %d %v", data, v, err)
+	}
+}

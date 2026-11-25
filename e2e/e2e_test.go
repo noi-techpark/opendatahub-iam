@@ -757,6 +757,34 @@ func TestUserData(t *testing.T) {
 		}
 	})
 
+	t.Run("a conditional write refuses a document changed since it was read", func(t *testing.T) {
+		dashboard := iamURL + "/v1/me/data/console.dashboard"
+		t.Cleanup(func() { call(t, "DELETE", dashboard, anna, nil) })
+		create := callWith(t, "PUT", dashboard, anna, map[string]any{"widgets": []any{}}, map[string]string{"If-None-Match": "*"})
+		wantStatus(t, create, 200)
+		if r := callWith(t, "PUT", dashboard, anna, map[string]any{"widgets": []any{}}, map[string]string{"If-None-Match": "*"}); r.Status != 412 {
+			t.Fatalf("create over an existing document: %d", r.Status)
+		}
+		read := wantStatus(t, call(t, "GET", dashboard, anna, nil), 200)
+		seen := read.Header.Get("ETag")
+		if seen == "" {
+			t.Fatal("GET carries no ETag")
+		}
+		first := callWith(t, "PUT", dashboard, anna, map[string]any{"widgets": []any{"a"}}, map[string]string{"If-Match": seen})
+		wantStatus(t, first, 200)
+		if first.Header.Get("ETag") == seen {
+			t.Fatal("a write kept the ETag")
+		}
+		if r := callWith(t, "PUT", dashboard, anna, map[string]any{"widgets": []any{"b"}}, map[string]string{"If-Match": seen}); r.Status != 412 || r.errorCode() != "precondition_failed" {
+			t.Fatalf("stale write: %d %s", r.Status, r.Body)
+		}
+		var kept map[string][]string
+		wantStatus(t, call(t, "GET", dashboard, anna, nil), 200).decode(t, &kept)
+		if !reflect.DeepEqual(kept["widgets"], []string{"a"}) {
+			t.Fatalf("the refused write changed the document: %v", kept)
+		}
+	})
+
 	tok := createToken(t, anna, "h", nil)
 	subject := resolve(t, timeseriesKey, anna).Principal.Subject
 	path := iamURL + "/v1/users/" + subject + "/data/"

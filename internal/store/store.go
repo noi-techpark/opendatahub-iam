@@ -15,8 +15,10 @@ import (
 )
 
 var (
-	ErrNotFound  = errors.New("not found")
-	ErrNameTaken = errors.New("name taken")
+	ErrNotFound = errors.New("not found")
+	// ErrPrecondition means a conditional write found the stored state different from the one the client saw.
+	ErrPrecondition = errors.New("precondition failed")
+	ErrNameTaken    = errors.New("name taken")
 )
 
 type Store struct{ db *pgxpool.Pool }
@@ -217,12 +219,56 @@ func (s *Store) Data(ctx context.Context, userID string, namespaces []string) (m
 	return out, rows.Err()
 }
 
-func (s *Store) PutData(ctx context.Context, userID, namespace string, data json.RawMessage) error {
-	_, err := s.db.Exec(ctx, `
-		insert into user_data (user_id, namespace, data) values ($1, $2, $3)
-		on conflict (user_id, namespace) do update set data = excluded.data, updated_at = now()`,
-		userID, namespace, []byte(data))
-	return err
+// DataEntry is one namespace with its version; ErrNotFound while absent.
+func (s *Store) DataEntry(ctx context.Context, userID, namespace string) (json.RawMessage, int64, error) {
+	var data []byte
+	var version int64
+	err := s.db.QueryRow(ctx, `select data, version from user_data where user_id = $1 and namespace = $2`,
+		userID, namespace).Scan(&data, &version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, 0, ErrNotFound
+	}
+	return data, version, err
+}
+
+// Precondition restricts a write to a state the client has seen. The zero
+// value writes unconditionally.
+type Precondition struct {
+	// Version, when set, requires the namespace to be at this version.
+	Version *int64
+	// Exists requires the namespace to exist, whatever its version.
+	Exists bool
+	// Absent requires the namespace not to exist.
+	Absent bool
+}
+
+// PutData stores the document, bumps the version and returns it. A write whose
+// precondition does not hold changes nothing and returns ErrPrecondition.
+func (s *Store) PutData(ctx context.Context, userID, namespace string, data json.RawMessage, pre Precondition) (int64, error) {
+	var query string
+	args := []any{userID, namespace, []byte(data)}
+	switch {
+	case pre.Absent:
+		query = `insert into user_data (user_id, namespace, data) values ($1, $2, $3)
+			on conflict (user_id, namespace) do nothing returning version`
+	case pre.Version != nil:
+		query = `update user_data set data = $3, version = version + 1, updated_at = now()
+			where user_id = $1 and namespace = $2 and version = $4 returning version`
+		args = append(args, *pre.Version)
+	case pre.Exists:
+		query = `update user_data set data = $3, version = version + 1, updated_at = now()
+			where user_id = $1 and namespace = $2 returning version`
+	default:
+		query = `insert into user_data (user_id, namespace, data) values ($1, $2, $3)
+			on conflict (user_id, namespace) do update
+			set data = excluded.data, version = user_data.version + 1, updated_at = now() returning version`
+	}
+	var version int64
+	err := s.db.QueryRow(ctx, query, args...).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrPrecondition
+	}
+	return version, err
 }
 
 func (s *Store) DeleteData(ctx context.Context, userID, namespace string) error {

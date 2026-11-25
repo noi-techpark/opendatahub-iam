@@ -37,7 +37,7 @@ func TestCORSPreflight(t *testing.T) {
 	for header, want := range map[string]string{
 		"Access-Control-Allow-Origin":  consoleOrigin,
 		"Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
-		"Access-Control-Allow-Headers": "Authorization, Content-Type",
+		"Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, If-None-Match",
 		"Access-Control-Max-Age":       "600",
 	} {
 		if got := rec.Header().Get(header); got != want {
@@ -46,6 +46,9 @@ func TestCORSPreflight(t *testing.T) {
 	}
 	if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 		t.Errorf("credentials allowed: %q", got)
+	}
+	if got := rec.Header().Get("Access-Control-Expose-Headers"); got != "ETag" {
+		t.Errorf("ETag not exposed to the browser: %q", got)
 	}
 
 	if got := preflight("http://localhost:5181", "/v1/me").Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5181" {

@@ -83,6 +83,7 @@ func TestMain(m *testing.M) {
 type response struct {
 	Status int
 	Body   []byte
+	Header http.Header
 }
 
 func (r response) decode(t *testing.T, into any) {
@@ -101,6 +102,11 @@ func (r response) errorCode() string {
 }
 
 func call(t *testing.T, method, target, bearer string, body any) response {
+	t.Helper()
+	return callWith(t, method, target, bearer, body, nil)
+}
+
+func callWith(t *testing.T, method, target, bearer string, body any, headers map[string]string) response {
 	t.Helper()
 	var reader io.Reader
 	switch b := body.(type) {
@@ -124,13 +130,16 @@ func call(t *testing.T, method, target, bearer string, body any) response {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", method, target, err)
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	return response{resp.StatusCode, raw}
+	return response{resp.StatusCode, raw, resp.Header}
 }
 
 func wantStatus(t *testing.T, r response, status int) response {
@@ -168,7 +177,7 @@ func tokenRequest(t *testing.T, realmName string, form url.Values, bearer string
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	return response{resp.StatusCode, raw}
+	return response{resp.StatusCode, raw, resp.Header}
 }
 
 func accessToken(t *testing.T, r response) string {
