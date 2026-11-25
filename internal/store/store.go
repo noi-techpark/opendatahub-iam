@@ -252,16 +252,16 @@ func (s *Store) PutData(ctx context.Context, userID, namespace string, data json
 		query = `insert into user_data (user_id, namespace, data) values ($1, $2, $3)
 			on conflict (user_id, namespace) do nothing returning version`
 	case pre.Version != nil:
-		query = `update user_data set data = $3, version = version + 1, updated_at = now()
+		query = `update user_data set data = $3, version = nextval('user_data_version_seq'), updated_at = now()
 			where user_id = $1 and namespace = $2 and version = $4 returning version`
 		args = append(args, *pre.Version)
 	case pre.Exists:
-		query = `update user_data set data = $3, version = version + 1, updated_at = now()
+		query = `update user_data set data = $3, version = nextval('user_data_version_seq'), updated_at = now()
 			where user_id = $1 and namespace = $2 returning version`
 	default:
 		query = `insert into user_data (user_id, namespace, data) values ($1, $2, $3)
 			on conflict (user_id, namespace) do update
-			set data = excluded.data, version = user_data.version + 1, updated_at = now() returning version`
+			set data = excluded.data, version = nextval('user_data_version_seq'), updated_at = now() returning version`
 	}
 	var version int64
 	err := s.db.QueryRow(ctx, query, args...).Scan(&version)

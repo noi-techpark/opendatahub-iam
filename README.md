@@ -269,10 +269,10 @@ evaluated. Service keys come from the environment variable named by `keyEnv`.
 Any service key can read any user data namespace by subject.
 
 User data is versioned, so a client can write only over what it read. Every
-namespace counts its writes from 1; `GET /v1/me/data/{namespace}` and a
+write of every namespace takes the next number of one increasing sequence, so a version is never seen twice, not even after a delete; `GET /v1/me/data/{namespace}` and a
 successful `PUT` answer with that count as a strong `ETag` (`"3"`). A `PUT`
 may send `If-Match: "3"` (write only if the version is still 3), `If-Match: *`
-(only if it exists) or `If-None-Match: *` (only if it does not exist, to create
+(only if it exists; a weak `W/"3"` is read as `"3"`) or `If-None-Match: *` (only if it does not exist, to create
 without overwriting a document another tab just created). If the condition
 does not hold nothing is written and the answer is 412 `precondition_failed`;
 the client reads again and decides. A malformed or contradictory header is a

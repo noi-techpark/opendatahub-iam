@@ -110,6 +110,7 @@ func TestUserDataConditionalWrites(t *testing.T) {
 		status  int
 	}{
 		{"If-Match current version", true, map[string]string{"If-Match": `"1"`}, http.StatusOK},
+		{"If-Match weak validator of the current version", true, map[string]string{"If-Match": `W/"1"`}, http.StatusOK},
 		{"If-Match stale version", true, map[string]string{"If-Match": `"7"`}, http.StatusPreconditionFailed},
 		{"If-Match on an absent namespace", false, map[string]string{"If-Match": `"1"`}, http.StatusPreconditionFailed},
 		{"If-Match * on an existing namespace", true, map[string]string{"If-Match": "*"}, http.StatusOK},

@@ -362,7 +362,8 @@ func preconditionOf(r *http.Request) (store.Precondition, bool) {
 	case match == "*":
 		pre.Exists = true
 	case match != "":
-		raw, ok := strings.CutPrefix(match, `"`)
+		// A proxy may weaken the validator; the version is compared the same way.
+		raw, ok := strings.CutPrefix(strings.TrimPrefix(match, "W/"), `"`)
 		raw, ok2 := strings.CutSuffix(raw, `"`)
 		version, err := strconv.ParseInt(raw, 10, 64)
 		if !ok || !ok2 || err != nil || version < 1 {

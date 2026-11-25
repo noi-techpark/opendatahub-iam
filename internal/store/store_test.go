@@ -79,34 +79,50 @@ func TestDataVersionsAndPreconditions(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = st.db.Exec(ctx, `delete from users where id = $1`, user) })
-	one := func() *int64 { v := int64(1); return &v }
+	at := func(v int64) *int64 { return &v }
 
 	if _, _, err := st.DataEntry(ctx, user, "doc"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("absent: %v", err)
 	}
-	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Version: one()}); !errors.Is(err, ErrPrecondition) {
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Version: at(1)}); !errors.Is(err, ErrPrecondition) {
 		t.Fatalf("version on an absent namespace: %v", err)
 	}
-	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Absent: true}); err != nil || v != 1 {
-		t.Fatalf("create: %d, %v", v, err)
+	v1, err := st.PutData(ctx, user, "doc", []byte(`{"a":1}`), Precondition{Absent: true})
+	if err != nil {
+		t.Fatal(err)
 	}
 	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":2}`), Precondition{Absent: true}); !errors.Is(err, ErrPrecondition) {
 		t.Fatalf("create over an existing one: %v", err)
 	}
-	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":2}`), Precondition{Version: one()}); err != nil || v != 2 {
-		t.Fatalf("matching version: %d, %v", v, err)
+	v2, err := st.PutData(ctx, user, "doc", []byte(`{"a":2}`), Precondition{Version: &v1})
+	if err != nil || v2 <= v1 {
+		t.Fatalf("matching version: %d, %v", v2, err)
 	}
-	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Version: one()}); !errors.Is(err, ErrPrecondition) {
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Version: &v1}); !errors.Is(err, ErrPrecondition) {
 		t.Fatalf("stale version: %v", err)
 	}
-	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Exists: true}); err != nil || v != 3 {
-		t.Fatalf("exists: %d, %v", v, err)
+	v3, err := st.PutData(ctx, user, "doc", []byte(`{"a":3}`), Precondition{Exists: true})
+	if err != nil || v3 <= v2 {
+		t.Fatalf("exists: %d, %v", v3, err)
 	}
-	if v, err := st.PutData(ctx, user, "doc", []byte(`{"a":4}`), Precondition{}); err != nil || v != 4 {
-		t.Fatalf("unconditional: %d, %v", v, err)
+	v4, err := st.PutData(ctx, user, "doc", []byte(`{"a":4}`), Precondition{})
+	if err != nil || v4 <= v3 {
+		t.Fatalf("unconditional: %d, %v", v4, err)
 	}
 	data, v, err := st.DataEntry(ctx, user, "doc")
-	if err != nil || v != 4 || string(data) != `{"a": 4}` {
+	if err != nil || v != v4 || string(data) != `{"a": 4}` {
 		t.Fatalf("read back: %s %d %v", data, v, err)
+	}
+
+	// A namespace written again after a delete never comes back to a version a client still holds.
+	if err := st.DeleteData(ctx, user, "doc"); err != nil {
+		t.Fatal(err)
+	}
+	v5, err := st.PutData(ctx, user, "doc", []byte(`{"a":5}`), Precondition{Absent: true})
+	if err != nil || v5 <= v4 {
+		t.Fatalf("after a delete: %d, %v", v5, err)
+	}
+	if _, err := st.PutData(ctx, user, "doc", []byte(`{"a":6}`), Precondition{Version: &v4}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("a version from before the delete was accepted: %v", err)
 	}
 }
