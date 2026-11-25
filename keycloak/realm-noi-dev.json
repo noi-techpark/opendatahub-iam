@@ -4601,7 +4601,7 @@
     },
     {
       "clientId": "opendatahub-catalog",
-      "name": "OpenDataHub catalog",
+      "name": "Open Data Hub catalog",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": false,
@@ -4611,7 +4611,7 @@
     },
     {
       "clientId": "odh-iam",
-      "name": "ODH identity service",
+      "name": "Open Data Hub identity service",
       "enabled": true,
       "publicClient": false,
       "secret": "odh-iam-dev-secret",
@@ -4621,7 +4621,7 @@
     },
     {
       "clientId": "odh-iam-ui",
-      "name": "ODH identity console",
+      "name": "Open Data Hub identity console",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,

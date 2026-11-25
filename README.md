@@ -1,4 +1,4 @@
-# ODH identity service
+# Open Data Hub identity service
 
 Keycloak stays the identity provider: it logs users in and holds who has which
 role. This service adds what Keycloak does not offer:

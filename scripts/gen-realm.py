@@ -49,7 +49,7 @@ USERS = {
 # metadata API check, as the platform realm defines them.
 CATALOG_CLIENT = {
     "clientId": "opendatahub-catalog",
-    "name": "OpenDataHub catalog",
+    "name": "Open Data Hub catalog",
     "enabled": True,
     "publicClient": True,
     "standardFlowEnabled": False,
@@ -92,7 +92,7 @@ def main():
     clients.append(CATALOG_CLIENT)
     clients.append({
         "clientId": "odh-iam",
-        "name": "ODH identity service",
+        "name": "Open Data Hub identity service",
         "enabled": True,
         "publicClient": False,
         "secret": "odh-iam-dev-secret",
@@ -102,7 +102,7 @@ def main():
     })
     clients.append({
         "clientId": "odh-iam-ui",
-        "name": "ODH identity console",
+        "name": "Open Data Hub identity console",
         "enabled": True,
         "publicClient": True,
         "standardFlowEnabled": True,
