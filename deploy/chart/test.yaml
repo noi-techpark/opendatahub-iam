@@ -38,8 +38,8 @@ config:
     - clientId: opendatahub-catalog
       label: Catalog
       tool:
-        label: Catalog backoffice
-        url: https://backoffice.opendatahub.testingmachine.eu/catalog
+        label: Backoffice
+        url: https://backoffice.opendatahub.testingmachine.eu/
         icon: database
   # Open to every signed-in user; they need no role.
   tools:

@@ -38,8 +38,8 @@ config:
     - clientId: opendatahub-catalog
       label: Catalog
       tool:
-        label: Catalog backoffice
-        url: https://backoffice.opendatahub.com/catalog
+        label: Backoffice
+        url: https://backoffice.opendatahub.com/
         icon: database
 
 secrets:

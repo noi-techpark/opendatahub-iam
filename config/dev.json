@@ -15,8 +15,8 @@
       "clientId": "opendatahub-catalog",
       "label": "Catalog",
       "tool": {
-        "label": "Catalog backoffice",
-        "url": "http://backoffice.localhost:8800/catalog",
+        "label": "Backoffice",
+        "url": "http://backoffice.localhost:8800/",
         "icon": "database"
       }
     }
