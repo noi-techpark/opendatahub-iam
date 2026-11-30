@@ -4616,7 +4616,7 @@
       "publicClient": false,
       "secret": "odh-iam-dev-secret",
       "standardFlowEnabled": false,
-      "directAccessGrantsEnabled": false,
+      "directAccessGrantsEnabled": true,
       "serviceAccountsEnabled": true
     },
     {
@@ -4658,6 +4658,7 @@
       "clientRoles": {
         "realm-management": [
           "view-users",
+          "manage-users",
           "view-clients",
           "view-authorization"
         ]
@@ -4750,5 +4751,14 @@
       ],
       "clientRoles": {}
     }
-  ]
+  ],
+  "smtpServer": {
+    "host": "mailpit",
+    "port": "1025",
+    "from": "noreply@opendatahub.localhost",
+    "fromDisplayName": "Open Data Hub",
+    "auth": "false",
+    "ssl": "false",
+    "starttls": "false"
+  }
 }

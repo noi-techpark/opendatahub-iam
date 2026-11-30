@@ -34,6 +34,7 @@ With rootless podman instead of Docker, see the header of the `Makefile`.
 | http://localhost:4010 | console (sign in as `anna`, `walter` or `bob`; password = username). The console is a demo frontend kept outside this repository for now; without it the service serves `web/README.md` |
 | http://localhost:4011 | the edge (nginx `auth_request`) in front of the demo APIs for timeseries, content and parking |
 | http://localhost:8180 | Keycloak, realm `noi` (admin console: `admin` / `admin`) |
+| http://localhost:8025 | Mailpit, the inbox of every mail Keycloak sends, such as an email-change verification |
 
 The demo APIs themselves are not published on the host: they accept only JWTs
 signed by this service, which callers can obtain through the edge or the token endpoint.
@@ -193,7 +194,12 @@ mint tokens nor read its owner's data.
 
 | | |
 |---|---|
-| `GET /v1/me` | identity: `id`, `username`, `name`, `email`, `locale` (the user's language, `null` while unset) |
+| `GET /v1/me` | identity: `id`, `username`, `firstName`, `lastName`, `name` (the two joined), `email`, `emailVerified`, `locale` (the user's language, `null` while unset) |
+| `PATCH /v1/me` | `{"firstName"?, "lastName"?}`, at least one, 1 to 100 characters each; answers `/v1/me` |
+| `GET /v1/me/account` | what this account may change: `{canChangeName, canChangeEmail, canChangePassword}`; the last two are false for an account that has no password here |
+| `PUT /v1/me/password` | `{currentPassword, newPassword}` → 204; `invalid_current_password` or the backend's `password_policy` (its own explanation in `message`) are 400 |
+| `POST /v1/me/email` | `{email, currentPassword, redirectUri?}` → 202 whatever the address's state; the address is written unverified and the verification mail goes to it, or nothing changes and the answer is 503 `mail_unavailable` |
+| `POST /v1/me/email/verification` | `{redirectUri?}` → 202; sends the mail again; 409 when the address is already verified |
 | `GET` `PUT /v1/me/preferences` | the user's settings, `{"locale": "en" \| "it" \| "de" \| null}`; `PUT` replaces them: the `locale` key is required, a value outside `preferences.locales` or an unknown field is a 400, `null` clears it. Stored here, never written to Keycloak |
 | `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon, description, open}]`, first the open `tools` (`open: true`), then the `apiClients` entries that have a `tool` and on which the user holds a role (`id` is the client id); `icon` a short name or `null`, `description` a map of language tag to text (may be empty) |
 | `GET /v1/me/access` | current roles per API client, `[{clientId, label, roles: [{name, inherited}]}]`; only the clients where the user holds a role |
@@ -225,6 +231,9 @@ service's own client:
 |---|---|
 | `GET /v1/admin/users/{user}/tokens` | active tokens of a user, by Keycloak id or username |
 | `DELETE /v1/admin/tokens/{id}` | revoke anyone's token; logged with operator, token and owner |
+
+`redirectUri` (optional) is where the mail's link leads back to: an origin in `IAM_CORS_ORIGINS`, checked again by Keycloak against the client the person signed in with.
+How these routes work and why is in `docs/account-management.md`.
 
 Browser apps on `IAM_CORS_ORIGINS` may call `/v1/me` and everything under it,
 `GET /v1/apis`, and read the discovery document and keys; no other route
@@ -260,6 +269,7 @@ routes are not limited.
 | `IAM_CLIENT_TOKEN_TTL` | `5m` | lifetime of client credentials JWTs |
 | `IAM_ADMIN_ROLE` | `iam-admin` | role on `IAM_KEYCLOAK_CLIENT_ID` that admits a session to the operator routes |
 | `IAM_RATE_LIMIT_PER_MINUTE` | `300` | per client address, on the routes that relay credentials or write; `0` disables |
+| `IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE` | `5` | per person, on the account routes that check the current password or send the verification mail; `0` disables |
 | `IAM_DB_MAX_CONNS` | `10` | connection pool size per replica |
 | `IAM_DB_STATEMENT_TIMEOUT` | `5s` | enforced by Postgres on every statement |
 
@@ -334,8 +344,15 @@ logged with its stack and answered with a 500 JSON error. Nothing from the
 ### What Keycloak needs
 
 - A confidential client with a service account holding `view-users`,
-  `view-clients` and `view-authorization` on `realm-management`. Nothing more:
-  the service never writes to Keycloak.
+  `view-clients`, `view-authorization` and `manage-users` on `realm-management`.
+  `manage-users` is for the account routes (a person's name, email and
+  password) and is the only write the service makes; Keycloak has no
+  narrower realm role. The client also has the direct access grant on, which
+  is how the current password is checked; it is confidential, so only this
+  service can use it.
+- SMTP configured on the realm, for the verification mail of an email change.
+  Without it the change is refused and nothing is written. The local stacks run
+  Mailpit for this.
 - A public client for the console, with PKCE and an audience mapper adding
   `IAM_SESSION_AUDIENCE` to its access tokens.
 
@@ -369,7 +386,9 @@ it the pods cannot start.
   directory and deploy; after the longest JWT lifetime (`IAM_CLIENT_TOKEN_TTL`)
   remove the old file and deploy again. Nothing signed in between fails.
 - **Password grant.** The dev realm enables it on the console client for the
-  test suites. Keep it off elsewhere.
+  test suites. Keep it off elsewhere. The one client that needs it everywhere
+  is `odh-iam` itself (confidential), for the current-password check of the
+  account routes.
 - **Role-based UMA only.** Adding a script, time, user or negative policy to a
   client listed under `uma` stops token access to that API until it is removed
   or support is added.

@@ -50,7 +50,7 @@ func cors(origins []string, next http.Handler) http.Handler {
 func corsMethods(path string) string {
 	switch {
 	case path == "/v1/me" || strings.HasPrefix(path, "/v1/me/"):
-		return "GET, POST, PUT, DELETE"
+		return "GET, POST, PUT, PATCH, DELETE"
 	case path == "/v1/apis" || strings.HasPrefix(path, "/.well-known/"):
 		return "GET"
 	}

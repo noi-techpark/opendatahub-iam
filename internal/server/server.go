@@ -27,6 +27,7 @@ type Server struct {
 	store    *store.Store
 	prefs    preferenceStore
 	data     dataStore
+	accounts AccountStore
 	sessions *keycloak.Verifier
 	dir      *directory.Directory
 	issuer   *issuer.Issuer
@@ -35,15 +36,18 @@ type Server struct {
 	// Brokers client_credentials requests to Keycloak.
 	http  *http.Client
 	limit *ratelimit.Limiter
+	// Per person, for the routes that check the current password or send mail.
+	accountLimit *ratelimit.Limiter
 }
 
-func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *directory.Directory, iss *issuer.Issuer, ui fs.FS) *Server {
+func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *directory.Directory, accounts AccountStore, iss *issuer.Issuer, ui fs.FS) *Server {
 	clients := cfg.APIClientIDs()
 	return &Server{
 		cfg:      cfg,
 		store:    st,
 		prefs:    st,
 		data:     st,
+		accounts: accounts,
 		sessions: sessions,
 		dir:      dir,
 		issuer:   iss,
@@ -51,6 +55,8 @@ func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *d
 		ui:       ui,
 		http:     &http.Client{Timeout: 30 * time.Second, Transport: stdhttp.Transport(nil)},
 		limit:    ratelimit.New(cfg.RateLimitPerMinute),
+
+		accountLimit: ratelimit.New(cfg.AccountRateLimitPerMinute),
 	}
 }
 
@@ -70,6 +76,11 @@ func (s *Server) Handler() http.Handler {
 	})
 	self := func(next http.HandlerFunc) http.Handler { return limited(s.session(next)) }
 	mux.Handle("GET /v1/me", self(s.me))
+	mux.Handle("PATCH /v1/me", self(s.patchMe))
+	mux.Handle("GET /v1/me/account", self(s.myAccount))
+	mux.Handle("PUT /v1/me/password", self(s.changePassword))
+	mux.Handle("POST /v1/me/email", self(s.changeEmail))
+	mux.Handle("POST /v1/me/email/verification", self(s.resendVerification))
 	mux.Handle("GET /v1/me/preferences", self(s.getPreferences))
 	mux.Handle("PUT /v1/me/preferences", self(s.putPreferences))
 	mux.Handle("GET /v1/me/apps", self(s.myApps))

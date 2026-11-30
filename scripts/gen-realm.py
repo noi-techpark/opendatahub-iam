@@ -97,7 +97,9 @@ def main():
         "publicClient": False,
         "secret": "odh-iam-dev-secret",
         "standardFlowEnabled": False,
-        "directAccessGrantsEnabled": False,
+        # The service checks a person's current password with it before an account change;
+        # the client is confidential, so only the service can use the grant.
+        "directAccessGrantsEnabled": True,
         "serviceAccountsEnabled": True,
     })
     clients.append({
@@ -132,7 +134,7 @@ def main():
             "enabled": True,
             "serviceAccountClientId": "odh-iam",
             "clientRoles": {"realm-management": [
-                "view-users", "view-clients", "view-authorization",
+                "view-users", "manage-users", "view-clients", "view-authorization",
             ]},
         },
         {
@@ -158,6 +160,11 @@ def main():
         "realm": "noi",
         "enabled": True,
         "sslRequired": "none",
+        # Verification mails of an email change go to the Mailpit of docker-compose.yml.
+        "smtpServer": {
+            "host": "mailpit", "port": "1025", "from": "noreply@opendatahub.localhost",
+            "fromDisplayName": "Open Data Hub", "auth": "false", "ssl": "false", "starttls": "false",
+        },
         "roles": {
             "realm": [],
             "client": {

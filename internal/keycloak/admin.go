@@ -1,5 +1,6 @@
-// Package keycloak is the read-only view of Keycloak this service needs:
-// who a user is, which roles they hold now, and a client's UMA configuration.
+// Package keycloak is what this service needs from Keycloak: who a user is,
+// which roles they hold now, a client's UMA configuration, and the changes a
+// person may make to their own account (see Accounts).
 package keycloak
 
 import (
@@ -29,6 +30,8 @@ type User struct {
 	FirstName string `json:"firstName"`
 	LastName  string `json:"lastName"`
 	Enabled   bool   `json:"enabled"`
+	// EmailVerified is false from the moment an address is changed until the person follows the mail.
+	EmailVerified bool `json:"emailVerified"`
 }
 
 type Admin struct {
@@ -73,6 +76,8 @@ func (a *Admin) get(ctx context.Context, path string) ([]byte, error) {
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNotFound
+	case resp.StatusCode == http.StatusForbidden:
+		return nil, fmt.Errorf("keycloak: GET %s: %w", path, errForbidden)
 	case resp.StatusCode != http.StatusOK:
 		return nil, fmt.Errorf("keycloak: GET %s: %s", path, resp.Status)
 	}

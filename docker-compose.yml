@@ -31,6 +31,12 @@ services:
     volumes:
       - ./keycloak/realm-noi-dev.json:/opt/keycloak/data/import/realm-noi-dev.json:ro,z
 
+  # Catches the mail Keycloak sends for an email change; the inbox is http://localhost:8025.
+  mailpit:
+    image: docker.io/axllent/mailpit:v1.29
+    ports:
+      - "127.0.0.1:8025:8025"
+
   iam:
     image: odh-iam:dev
     build: .
@@ -48,6 +54,7 @@ services:
       IAM_DEMO_API_URL: http://localhost:4011
       IAM_CACHE_TTL: ${IAM_CACHE_TTL:-15s}
       IAM_RATE_LIMIT_PER_MINUTE: ${IAM_RATE_LIMIT_PER_MINUTE:-300}
+      IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE: ${IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE:-5}
       IAM_JWT_TTL: ${IAM_JWT_TTL:-60s}
     ports:
       - "127.0.0.1:4010:4010"

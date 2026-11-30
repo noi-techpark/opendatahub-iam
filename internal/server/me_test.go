@@ -83,8 +83,10 @@ func testServer() *Server {
 		rules: grants.Rules{Clients: ids, Inherited: policy.InheritedRoles},
 		dir: directory.New(src, ids, time.Minute, time.Minute,
 			cache.NewMemory[directory.Identity](10), cache.NewMemory[*uma.Evaluator](2)),
-		limit: ratelimit.New(0),
-		prefs: &fakePrefs{},
+		limit:        ratelimit.New(0),
+		accountLimit: ratelimit.New(0),
+		prefs:        &fakePrefs{},
+		accounts:     &fakeAccounts{users: src.users},
 	}
 }
 
@@ -131,7 +133,8 @@ func decoded[T any](t *testing.T, rec *httptest.ResponseRecorder) (T, string) {
 func TestMeIsIdentityOnly(t *testing.T) {
 	s := testServer()
 	got, raw := decoded[map[string]any](t, asUser(s, s.me, "editor"))
-	want := map[string]any{"id": "editor", "username": "editor", "email": "editor@example.org", "name": "Ed Itor", "locale": nil}
+	want := map[string]any{"id": "editor", "username": "editor", "email": "editor@example.org", "emailVerified": false,
+		"firstName": "Ed", "lastName": "Itor", "name": "Ed Itor", "locale": nil}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %s", raw)
 	}

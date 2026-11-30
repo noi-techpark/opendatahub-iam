@@ -36,7 +36,7 @@ func TestCORSPreflight(t *testing.T) {
 	}
 	for header, want := range map[string]string{
 		"Access-Control-Allow-Origin":  consoleOrigin,
-		"Access-Control-Allow-Methods": "GET, POST, PUT, DELETE",
+		"Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE",
 		"Access-Control-Allow-Headers": "Authorization, Content-Type, If-Match, If-None-Match",
 		"Access-Control-Max-Age":       "600",
 	} {
@@ -55,7 +55,7 @@ func TestCORSPreflight(t *testing.T) {
 		t.Errorf("second origin: %q", got)
 	}
 	for _, path := range []string{"/v1/me/apps", "/v1/me/access", "/v1/me/preferences"} {
-		if got := preflight(consoleOrigin, path).Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, DELETE" {
+		if got := preflight(consoleOrigin, path).Header().Get("Access-Control-Allow-Methods"); got != "GET, POST, PUT, PATCH, DELETE" {
 			t.Errorf("%s methods: %q", path, got)
 		}
 	}

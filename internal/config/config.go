@@ -101,8 +101,11 @@ type Config struct {
 	// Requests per minute one client address may send to the token endpoint
 	// and the self-service routes; 0 disables the limit.
 	RateLimitPerMinute int
-	DBMaxConns         int
-	DBStatementTimeout time.Duration
+	// Password checks one person may trigger per minute, across the routes
+	// that need the current password; 0 disables the limit.
+	AccountRateLimitPerMinute int
+	DBMaxConns                int
+	DBStatementTimeout        time.Duration
 
 	Policy
 }
@@ -201,6 +204,9 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.RateLimitPerMinute, err = integer("IAM_RATE_LIMIT_PER_MINUTE", 300); err != nil {
+		return c, err
+	}
+	if c.AccountRateLimitPerMinute, err = integer("IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE", 5); err != nil {
 		return c, err
 	}
 	if c.DBMaxConns, err = integer("IAM_DB_MAX_CONNS", 10); err != nil {

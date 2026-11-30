@@ -52,7 +52,11 @@ type meView struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
 	Email    string `json:"email"`
-	Name     string `json:"name"`
+	// EmailVerified is false after an address change until the person follows the mail.
+	EmailVerified bool   `json:"emailVerified"`
+	FirstName     string `json:"firstName"`
+	LastName      string `json:"lastName"`
+	Name          string `json:"name"`
 	// Locale is the OIDC standard claim name; nil while the user has not chosen.
 	Locale *string `json:"locale"`
 }
@@ -73,8 +77,14 @@ type apiListing struct {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) {
+	s.writeMe(w, r, false)
+}
+
+// writeMe answers with the person as the directory holds them; fresh reads
+// Keycloak first, for an answer to a change just made.
+func (s *Server) writeMe(w http.ResponseWriter, r *http.Request, fresh bool) {
 	sess := sessionFrom(r)
-	id, err := s.dir.Identity(r.Context(), sess.Subject, false)
+	id, err := s.dir.Identity(r.Context(), sess.Subject, fresh)
 	if err != nil {
 		internalError(w, r, err)
 		return
@@ -85,11 +95,14 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, meView{
-		ID:       sess.Subject,
-		Username: id.User.Username,
-		Email:    id.User.Email,
-		Name:     strings.TrimSpace(id.User.FirstName + " " + id.User.LastName),
-		Locale:   locale,
+		ID:            sess.Subject,
+		Username:      id.User.Username,
+		Email:         id.User.Email,
+		EmailVerified: id.User.EmailVerified,
+		FirstName:     id.User.FirstName,
+		LastName:      id.User.LastName,
+		Name:          strings.TrimSpace(id.User.FirstName + " " + id.User.LastName),
+		Locale:        locale,
 	})
 }
 

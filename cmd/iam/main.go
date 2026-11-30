@@ -77,13 +77,15 @@ func run() error {
 
 	// Per-replica caches for now; a shared cache.Cache goes here when the
 	// replicas should see one view.
-	dir := directory.New(
-		keycloak.NewAdmin(cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakClientID, cfg.KeycloakClientSecret),
+	admin := keycloak.NewAdmin(cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakClientID, cfg.KeycloakClientSecret)
+	dir := directory.New(admin,
 		cfg.APIClientIDs(), cfg.CacheTTL, cfg.PolicyTTL,
 		cache.NewMemory[directory.Identity](50_000), cache.NewMemory[*uma.Evaluator](16))
+	// The identity backend of the account routes; another backend replaces this line.
+	accounts := keycloak.NewAccounts(admin, cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakClientID, cfg.KeycloakClientSecret)
 	srv := server.New(cfg, st,
 		keycloak.NewVerifier(ctx, cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakIssuer, cfg.SessionAudience),
-		dir, iss, ui)
+		dir, accounts, iss, ui)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,
