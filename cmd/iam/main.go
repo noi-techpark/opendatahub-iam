@@ -15,8 +15,10 @@ import (
 	"github.com/noi-techpark/opendatahub-iam/internal/cache"
 	"github.com/noi-techpark/opendatahub-iam/internal/config"
 	"github.com/noi-techpark/opendatahub-iam/internal/directory"
+	"github.com/noi-techpark/opendatahub-iam/internal/emailchange"
 	"github.com/noi-techpark/opendatahub-iam/internal/issuer"
 	"github.com/noi-techpark/opendatahub-iam/internal/keycloak"
+	"github.com/noi-techpark/opendatahub-iam/internal/mail"
 	"github.com/noi-techpark/opendatahub-iam/internal/obs"
 	"github.com/noi-techpark/opendatahub-iam/internal/server"
 	"github.com/noi-techpark/opendatahub-iam/internal/store"
@@ -83,9 +85,13 @@ func run() error {
 		cache.NewMemory[directory.Identity](50_000), cache.NewMemory[*uma.Evaluator](16))
 	// The identity backend of the account routes; another backend replaces this line.
 	accounts := keycloak.NewAccounts(admin, cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakClientID, cfg.KeycloakClientSecret)
+	email, err := emailChange(cfg)
+	if err != nil {
+		return err
+	}
 	srv := server.New(cfg, st,
 		keycloak.NewVerifier(ctx, cfg.KeycloakURL, cfg.KeycloakRealm, cfg.KeycloakIssuer, cfg.SessionAudience),
-		dir, accounts, iss, ui)
+		dir, accounts, email, iss, ui)
 
 	httpServer := &http.Server{
 		Addr:              cfg.Listen,
@@ -109,4 +115,22 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+// emailChange wires the mail side of the email change, or nothing when the
+// deployment has no mail server.
+func emailChange(cfg config.Config) (*server.EmailChange, error) {
+	if cfg.SMTP.Host == "" {
+		slog.Warn("no IAM_SMTP_HOST: the email address cannot be changed from the console")
+		return nil, nil
+	}
+	tokens, err := emailchange.NewSigner([]byte(cfg.EmailChangeSecret), cfg.EmailChangeTTL)
+	if err != nil {
+		return nil, err
+	}
+	mailer, err := mail.NewSMTP(cfg.SMTP)
+	if err != nil {
+		return nil, err
+	}
+	return &server.EmailChange{Tokens: tokens, Mailer: mailer}, nil
 }

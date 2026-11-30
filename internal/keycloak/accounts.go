@@ -72,11 +72,7 @@ func (a *Accounts) UpdateName(ctx context.Context, subject string, firstName, la
 }
 
 func (a *Accounts) ChangePassword(ctx context.Context, subject, current, next string) error {
-	user, err := a.admin.User(ctx, subject)
-	if err != nil {
-		return forbiddenAsUnavailable(err)
-	}
-	if err := a.verifyPassword(ctx, user, current); err != nil {
+	if err := a.CheckPassword(ctx, subject, current); err != nil {
 		return err
 	}
 	status, body, err := a.admin.send(ctx, http.MethodPut, "/users/"+url.PathEscape(subject)+"/reset-password",
@@ -94,34 +90,65 @@ func (a *Accounts) ChangePassword(ctx context.Context, subject, current, next st
 	return nil
 }
 
-func (a *Accounts) ChangeEmail(ctx context.Context, subject, current, email string, link account.Link) error {
+// CheckPassword proves the person knows their password without leaving a session behind.
+func (a *Accounts) CheckPassword(ctx context.Context, subject, current string) error {
 	user, err := a.admin.User(ctx, subject)
 	if err != nil {
 		return forbiddenAsUnavailable(err)
 	}
-	if err := a.verifyPassword(ctx, user, current); err != nil {
-		return err
-	}
-	if strings.EqualFold(user.Email, email) {
-		return nil
-	}
-	err = a.putUser(ctx, subject, map[string]any{"email": email, "emailVerified": false})
-	if err != nil {
-		return err
-	}
-	if err := a.sendVerification(ctx, subject, link); err != nil {
-		// The address is not left changed with no mail on its way.
-		restore := map[string]any{"email": user.Email, "emailVerified": user.EmailVerified}
-		if rerr := a.putUser(ctx, subject, restore); rerr != nil {
-			logger.Get(ctx).Error("email change not rolled back", "subject", subject, "err", rerr)
-		}
-		return err
-	}
-	return nil
+	return a.verifyPassword(ctx, user, current)
 }
 
-func (a *Accounts) ResendVerification(ctx context.Context, subject string, link account.Link) error {
-	return a.sendVerification(ctx, subject, link)
+// EndOtherSessions deletes every online session of the person but keepSession
+// and says how many it ended. Keycloak refuses their refresh tokens from then
+// on; an access token already issued lives out its own lifetime.
+func (a *Accounts) EndOtherSessions(ctx context.Context, subject, keepSession string) (int, error) {
+	var sessions []struct {
+		ID string `json:"id"`
+	}
+	if err := a.admin.getJSON(ctx, "/users/"+url.PathEscape(subject)+"/sessions", &sessions); err != nil {
+		return 0, forbiddenAsUnavailable(err)
+	}
+	ended := 0
+	for _, session := range sessions {
+		if session.ID == keepSession {
+			continue
+		}
+		status, _, err := a.admin.send(ctx, http.MethodDelete, "/sessions/"+url.PathEscape(session.ID), nil)
+		switch {
+		case err != nil:
+			return ended, err
+		case status == http.StatusForbidden:
+			return ended, account.ErrUnavailable
+		case status != http.StatusNoContent && status != http.StatusNotFound:
+			return ended, fmt.Errorf("keycloak: end session: status %d", status)
+		}
+		ended++
+	}
+	return ended, nil
+}
+
+// EmailInUse looks for another account holding the address; Keycloak keeps
+// addresses lower-case and unique across the realm.
+func (a *Accounts) EmailInUse(ctx context.Context, email, exceptSubject string) (bool, error) {
+	var users []struct {
+		ID string `json:"id"`
+	}
+	query := url.Values{"email": {email}, "exact": {"true"}}
+	if err := a.admin.getJSON(ctx, "/users?"+query.Encode(), &users); err != nil {
+		return false, forbiddenAsUnavailable(err)
+	}
+	for _, u := range users {
+		if u.ID != exceptSubject {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// SetVerifiedEmail writes an address the person has proved they read.
+func (a *Accounts) SetVerifiedEmail(ctx context.Context, subject, email string) error {
+	return a.putUser(ctx, subject, map[string]any{"email": email, "emailVerified": true})
 }
 
 func (a *Accounts) putUser(ctx context.Context, subject string, fields map[string]any) error {
@@ -139,31 +166,6 @@ func (a *Accounts) putUser(ctx context.Context, subject string, fields map[strin
 		return fmt.Errorf("keycloak: update user: status %d: %s", status, body)
 	}
 	return nil
-}
-
-func (a *Accounts) sendVerification(ctx context.Context, subject string, link account.Link) error {
-	query := url.Values{}
-	if link.ClientID != "" && link.RedirectURI != "" {
-		query.Set("client_id", link.ClientID)
-		query.Set("redirect_uri", link.RedirectURI)
-	}
-	path := "/users/" + url.PathEscape(subject) + "/send-verify-email"
-	if len(query) > 0 {
-		path += "?" + query.Encode()
-	}
-	status, body, err := a.admin.send(ctx, http.MethodPut, path, nil)
-	switch {
-	case err != nil:
-		return err
-	case status == http.StatusNoContent:
-		return nil
-	case status == http.StatusForbidden:
-		return account.ErrUnavailable
-	case status == http.StatusInternalServerError:
-		logger.Get(ctx).Warn("verification mail not sent", "subject", subject, "keycloak", strings.TrimSpace(string(body)))
-		return account.ErrMailUnavailable
-	}
-	return fmt.Errorf("keycloak: send verify email: status %d: %s", status, body)
 }
 
 // verifyPassword runs a password grant for the user's own username, checks

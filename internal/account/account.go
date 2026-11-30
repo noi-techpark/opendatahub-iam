@@ -12,20 +12,12 @@ type Capabilities struct {
 	Password bool
 }
 
-// Link is where the person lands after following the verification mail.
-type Link struct {
-	// ClientID is the client the person signed in with.
-	ClientID string
-	// RedirectURI is absolute and already checked against the configured origins; empty for none.
-	RedirectURI string
-}
-
 var (
 	ErrWrongPassword = errors.New("account: the current password is wrong")
 	ErrNoPassword    = errors.New("account: the account has no password here")
 	// ErrEmailTaken is the backend's conflict; the handler never lets it reach the client.
 	ErrEmailTaken      = errors.New("account: the email address belongs to another account")
-	ErrMailUnavailable = errors.New("account: the verification mail could not be sent")
+	ErrMailUnavailable = errors.New("account: the confirmation mail could not be sent")
 	// ErrUnavailable means the backend refused this service's own credentials.
 	ErrUnavailable = errors.New("account: the backend refused the service")
 )

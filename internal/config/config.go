@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/noi-techpark/opendatahub-iam/internal/emailchange"
+	"github.com/noi-techpark/opendatahub-iam/internal/mail"
 )
 
 // APIClient is a Keycloak client whose roles may be carried by an API token.
@@ -92,6 +95,17 @@ type Config struct {
 	// Exact browser origins that may call the self-service routes; empty
 	// means no CORS.
 	CORSOrigins []string
+
+	// SMTP is where this service's own mail goes; an empty Host means mail is
+	// not configured, and then so are the email change and its settings.
+	SMTP mail.SMTPConfig
+	// EmailChangeSecret signs the links mailed to a new address.
+	EmailChangeSecret string
+	EmailChangeTTL    time.Duration
+	// ConsoleOrigin is where the links of those mails lead: the console.
+	ConsoleOrigin string
+	// HelpEmail, when set, is named in the notice to the old address.
+	HelpEmail string
 
 	CacheTTL       time.Duration
 	PolicyTTL      time.Duration
@@ -191,6 +205,9 @@ func Load() (Config, error) {
 	if c.CORSOrigins, err = origins("IAM_CORS_ORIGINS"); err != nil {
 		return c, err
 	}
+	if err = c.loadMail(); err != nil {
+		return c, err
+	}
 	if c.CacheTTL, err = duration("IAM_CACHE_TTL", 15*time.Second); err != nil {
 		return c, err
 	}
@@ -230,6 +247,48 @@ func Load() (Config, error) {
 		return c, fmt.Errorf("policy config: %w", err)
 	}
 	return c, nil
+}
+
+// loadMail reads the mail settings, which are all or none: with a server set
+// the rest is required, so a deployment cannot half-configure the email change.
+func (c *Config) loadMail() error {
+	c.SMTP.Host = os.Getenv("IAM_SMTP_HOST")
+	if c.SMTP.Host == "" {
+		return nil
+	}
+	var err error
+	if c.SMTP.Port, err = integer("IAM_SMTP_PORT", 587); err != nil {
+		return err
+	}
+	if c.SMTP.TLS, err = mail.ParseTLSMode(env("IAM_SMTP_TLS", string(mail.TLSStartTLS))); err != nil {
+		return fmt.Errorf("IAM_SMTP_TLS: %w", err)
+	}
+	c.SMTP.From = os.Getenv("IAM_SMTP_FROM")
+	c.SMTP.Username = os.Getenv("IAM_SMTP_USERNAME")
+	c.SMTP.Password = os.Getenv("IAM_SMTP_PASSWORD")
+	c.EmailChangeSecret = os.Getenv("IAM_EMAIL_CHANGE_SECRET")
+	c.HelpEmail = os.Getenv("IAM_HELP_EMAIL")
+	if c.EmailChangeTTL, err = duration("IAM_EMAIL_CHANGE_TTL", 24*time.Hour); err != nil {
+		return err
+	}
+	if c.EmailChangeTTL <= 0 {
+		return fmt.Errorf("IAM_EMAIL_CHANGE_TTL must be positive")
+	}
+	if len(c.EmailChangeSecret) < emailchange.MinKeyLength {
+		return fmt.Errorf("IAM_EMAIL_CHANGE_SECRET is required with IAM_SMTP_HOST and needs at least %d characters", emailchange.MinKeyLength)
+	}
+	if c.SMTP.From == "" {
+		return fmt.Errorf("IAM_SMTP_FROM is required with IAM_SMTP_HOST")
+	}
+	consoles, err := origins("IAM_CONSOLE_ORIGIN")
+	if err != nil {
+		return err
+	}
+	if len(consoles) != 1 {
+		return fmt.Errorf("IAM_CONSOLE_ORIGIN is required with IAM_SMTP_HOST and names one origin")
+	}
+	c.ConsoleOrigin = consoles[0]
+	return nil
 }
 
 func ParsePolicy(raw []byte, getenv func(string) string) (Policy, error) {

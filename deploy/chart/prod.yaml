@@ -27,6 +27,7 @@ env:
   IAM_KEYCLOAK_URL: https://auth.opendatahub.com/auth
   IAM_KEYCLOAK_REALM: noi
   IAM_CORS_ORIGINS: https://discovery.opendatahub.com,https://console.opendatahub.com,https://backoffice.opendatahub.com
+  IAM_CONSOLE_ORIGIN: https://console.opendatahub.com
 
 # Lists replace rather than merge, so the clients are repeated to add the url.
 config:

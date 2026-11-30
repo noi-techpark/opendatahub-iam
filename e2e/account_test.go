@@ -5,10 +5,8 @@ package e2e
 import (
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strings"
@@ -113,16 +111,26 @@ func TestAccountPasswordChange(t *testing.T) {
 		t.Errorf("policy refusal: %s", r.Body)
 	}
 	admin(t).do("PUT", "", map[string]any{"passwordPolicy": ""}, 204)
+	if got := u.sessions(t); got != before {
+		t.Errorf("a refused change ended sessions: %d, want %d", got, before)
+	}
 
-	wantStatus(t, change(u.password, "a-new-password"), 204)
+	// Two more sign-ins that the change must end, with the one it was made from kept.
+	u.session(t)
+	u.session(t)
+	var answer struct{ OtherSessionsEnded bool }
+	wantStatus(t, change(u.password, "a-new-password"), 200).decode(t, &answer)
+	if !answer.OtherSessionsEnded {
+		t.Error("IAM did not report the other sessions as ended")
+	}
+	if got := u.sessions(t); got != 1 {
+		t.Errorf("%d sessions after the change, want the one it was made from", got)
+	}
 	if r := tokenRequest(t, realm, url.Values{"grant_type": {"password"}, "client_id": {"odh-iam-ui"}, "username": {u.name}, "password": {u.password}}, ""); r.Status == http.StatusOK {
 		t.Error("the old password still signs in")
 	}
 	u.password = "a-new-password"
 	u.session(t)
-	if got := u.sessions(t); got != before+1 {
-		t.Errorf("sessions %d, want the one just opened on top of %d", got, before)
-	}
 }
 
 func TestAccountPasswordChecksAreLimited(t *testing.T) {
@@ -140,9 +148,10 @@ func TestAccountPasswordChecksAreLimited(t *testing.T) {
 	}
 }
 
-func TestAccountEmailChangeIsVerifiedByMail(t *testing.T) {
+func TestAccountEmailChangesOnlyAfterTheMailedLinkIsFollowed(t *testing.T) {
 	u := newAccountUser(t)
 	session := u.session(t)
+	oldAddress := u.name + "@example.com"
 	address := u.name + "-new@example.com"
 	body := func(email, password string) map[string]string {
 		return map[string]string{"email": email, "currentPassword": password}
@@ -151,36 +160,39 @@ func TestAccountEmailChangeIsVerifiedByMail(t *testing.T) {
 	if r := wantStatus(t, call(t, "POST", iamURL+"/v1/me/email", session, body(address, "wrong")), 400); r.errorCode() != "invalid_current_password" {
 		t.Errorf("without the password: %s", r.Body)
 	}
-	if got := u.keycloak(t); got.Email != u.name+"@example.com" {
-		t.Fatalf("the address moved without the password: %+v", got)
+	wantStatus(t, call(t, "POST", iamURL+"/v1/me/email", session, body(address, u.password)), 202)
+	if got := u.keycloak(t); got.Email != oldAddress || !got.EmailVerified {
+		t.Fatalf("the address moved before the link: %+v", got)
 	}
 
-	wantStatus(t, call(t, "POST", iamURL+"/v1/me/email", session, body(address, u.password)), 202)
-	got := u.keycloak(t)
-	if got.Email != address || got.EmailVerified {
-		t.Fatalf("Keycloak holds %+v", got)
+	token := confirmationToken(t, address)
+	confirm := func(as, token string) response {
+		return call(t, "POST", iamURL+"/v1/me/email/confirm", as, map[string]string{"token": token})
 	}
+	stranger := newAccountUser(t)
+	if r := wantStatus(t, confirm(stranger.session(t), token), 400); r.errorCode() != "invalid_token" {
+		t.Errorf("another person's session: %s", r.Body)
+	}
+	if got := u.keycloak(t); got.Email != oldAddress {
+		t.Fatalf("another person confirmed the change: %+v", got)
+	}
+
 	var me struct {
 		Email         string
 		EmailVerified bool
 	}
-	wantStatus(t, call(t, "GET", iamURL+"/v1/me", session, nil), 200).decode(t, &me)
-	if me.Email != address || me.EmailVerified {
-		t.Errorf("/v1/me: %+v", me)
+	wantStatus(t, confirm(session, token), 200).decode(t, &me)
+	if me.Email != address || !me.EmailVerified {
+		t.Errorf("/v1/me after the link: %+v", me)
 	}
-
-	// Keycloak first asks a browser without a session to confirm; the page's link verifies,
-	// and only for the browser that got the page.
-	jar, _ := cookiejar.New(nil)
-	browser := &http.Client{Jar: jar, Timeout: 30 * time.Second}
-	page := getBody(t, browser, verificationLink(t, address))
-	confirm := confirmLink.FindSubmatch(page)
-	if confirm == nil {
-		t.Fatalf("the verification page has no link to confirm: %s", page)
+	if got := u.keycloak(t); got.Email != address || !got.EmailVerified {
+		t.Errorf("Keycloak holds %+v", got)
 	}
-	getBody(t, browser, html.UnescapeString(string(confirm[1])))
-	if !u.keycloak(t).EmailVerified {
-		t.Error("the link did not verify the address")
+	if notice := mailTo(t, oldAddress, "was changed"); !strings.Contains(notice, address) {
+		t.Errorf("the notice to the old address does not name the new one: %s", notice)
+	}
+	if r := wantStatus(t, confirm(session, token), 400); r.errorCode() != "invalid_token" {
+		t.Errorf("the link worked twice: %s", r.Body)
 	}
 }
 
@@ -192,7 +204,7 @@ func TestAccountEmailChangeSaysNothingAboutOtherAccounts(t *testing.T) {
 	if taken.Status != free.Status || string(taken.Body) != string(free.Body) {
 		t.Errorf("taken %d %s, free %d %s", taken.Status, taken.Body, free.Status, free.Body)
 	}
-	if got := u.keycloak(t); got.Email != u.name+"-free@example.com" {
+	if got := u.keycloak(t); got.Email != u.name+"@example.com" {
 		t.Errorf("Keycloak holds %q", got.Email)
 	}
 }
@@ -201,37 +213,34 @@ func TestAccountRoutesRefuseAPITokensAndServiceAccounts(t *testing.T) {
 	bob := login(t, "bob")
 	tok := createToken(t, bob, "account-refusal", nil)
 	for _, route := range []struct{ method, path string }{
-		{"PATCH", "/v1/me"}, {"PUT", "/v1/me/password"}, {"POST", "/v1/me/email"}, {"GET", "/v1/me/account"},
+		{"PATCH", "/v1/me"}, {"PUT", "/v1/me/password"}, {"POST", "/v1/me/email"}, {"POST", "/v1/me/email/confirm"}, {"GET", "/v1/me/account"},
 	} {
 		wantStatus(t, call(t, route.method, iamURL+route.path, tok.Secret, map[string]string{"firstName": "x"}), 403)
 	}
 }
 
-func getBody(t *testing.T, c *http.Client, target string) []byte {
+var tokenPattern = regexp.MustCompile(`confirm-email\?token=([A-Za-z0-9._%-]+)`)
+
+// confirmationToken waits for the confirmation mail to address in Mailpit and
+// returns the token of the link it carries.
+func confirmationToken(t *testing.T, address string) string {
 	t.Helper()
-	resp, err := c.Get(target)
+	match := tokenPattern.FindStringSubmatch(mailTo(t, address, "confirm"))
+	if match == nil {
+		t.Fatalf("no confirmation link in the mail to %s", address)
+	}
+	token, err := url.QueryUnescape(match[1])
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	raw, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET %s: %d %s", target, resp.StatusCode, raw)
-	}
-	return raw
+	return token
 }
 
-var (
-	linkPattern = regexp.MustCompile(`https?://[^\s"<>]+`)
-	confirmLink = regexp.MustCompile(`<a href="([^"]*action-token[^"]*)"`)
-)
-
-// verificationLink waits for the mail to address in Mailpit and returns the
-// link it carries.
-func verificationLink(t *testing.T, address string) string {
+// mailTo waits for a mail to address whose body contains marker and returns its text.
+func mailTo(t *testing.T, address, marker string) string {
 	t.Helper()
-	var link string
-	eventually(t, "a verification mail for "+address, func() bool {
+	var text string
+	eventually(t, "a mail for "+address, func() bool {
 		var found struct {
 			Messages []struct{ ID string } `json:"messages"`
 		}
@@ -240,25 +249,20 @@ func verificationLink(t *testing.T, address string) string {
 			return false
 		}
 		r.decode(t, &found)
-		if len(found.Messages) == 0 {
-			return false
-		}
-		resp, err := client.Get(mailURL + "/api/v1/message/" + found.Messages[0].ID)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		raw, _ := io.ReadAll(resp.Body)
-		var message struct{ Text string }
-		if err := json.Unmarshal(raw, &message); err != nil {
-			return false
-		}
-		for _, candidate := range linkPattern.FindAllString(message.Text, -1) {
-			if strings.Contains(candidate, "action-token") {
-				link = candidate
+		for _, m := range found.Messages {
+			resp, err := client.Get(mailURL + "/api/v1/message/" + m.ID)
+			if err != nil {
+				return false
+			}
+			raw, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			var message struct{ Text string }
+			if json.Unmarshal(raw, &message) == nil && strings.Contains(message.Text, marker) {
+				text = message.Text
+				return true
 			}
 		}
-		return link != ""
+		return false
 	})
-	return link
+	return text
 }

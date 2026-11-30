@@ -3,13 +3,17 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/noi-techpark/opendatahub-iam/internal/account"
+	"github.com/noi-techpark/opendatahub-iam/internal/emailchange"
 	"github.com/noi-techpark/opendatahub-iam/internal/keycloak"
+	"github.com/noi-techpark/opendatahub-iam/internal/mail"
 	"github.com/noi-techpark/opendatahub-iam/internal/ratelimit"
 	"github.com/noi-techpark/opendatahub-iam/internal/token"
 )
@@ -20,11 +24,11 @@ type fakeAccounts struct {
 	users     map[string]keycloak.User
 	passwords map[string]string
 	taken     map[string]bool
-	mailDown  bool
 	err       error
 
-	subjects []string
-	link     account.Link
+	sessionsDown bool
+	subjects     []string
+	kept         string
 }
 
 func (f *fakeAccounts) record(subject string) { f.subjects = append(f.subjects, subject) }
@@ -82,42 +86,75 @@ func (f *fakeAccounts) ChangePassword(_ context.Context, subject, current, next 
 	return nil
 }
 
-func (f *fakeAccounts) ChangeEmail(_ context.Context, subject, current, email string, link account.Link) error {
+func (f *fakeAccounts) EndOtherSessions(_ context.Context, subject, keep string) (int, error) {
 	f.record(subject)
-	f.link = link
-	if err := f.check(subject, current); err != nil {
-		return err
+	f.kept = keep
+	if f.err != nil {
+		return 0, f.err
 	}
-	switch {
-	case f.taken[email]:
-		return account.ErrEmailTaken
-	case f.mailDown:
-		return account.ErrMailUnavailable
+	if f.sessionsDown {
+		return 0, errors.New("backend down")
 	}
-	u := f.users[subject]
-	u.Email, u.EmailVerified = email, false
-	f.users[subject] = u
-	return nil
+	return 2, nil
 }
 
-func (f *fakeAccounts) ResendVerification(_ context.Context, subject string, link account.Link) error {
+func (f *fakeAccounts) CheckPassword(_ context.Context, subject, current string) error {
 	f.record(subject)
-	f.link = link
+	return f.check(subject, current)
+}
+
+func (f *fakeAccounts) EmailInUse(_ context.Context, email, _ string) (bool, error) {
+	return f.taken[email], f.err
+}
+
+func (f *fakeAccounts) SetVerifiedEmail(_ context.Context, subject, email string) error {
+	f.record(subject)
+	if f.taken[email] {
+		return account.ErrEmailTaken
+	}
+	u := f.users[subject]
+	u.Email, u.EmailVerified = email, true
+	f.users[subject] = u
 	return f.err
 }
 
+// sentMail records what the service tried to send.
+type sentMail struct {
+	sent []mail.Message
+	down bool
+}
+
+func (m *sentMail) Send(_ context.Context, msg mail.Message) error {
+	if m.down {
+		return errors.New("smtp down")
+	}
+	m.sent = append(m.sent, msg)
+	return nil
+}
+
 func accountServer() (*Server, *fakeAccounts) {
+	s, f, _ := accountServerWithMail()
+	return s, f
+}
+
+func accountServerWithMail() (*Server, *fakeAccounts, *sentMail) {
 	s := testServer()
 	f := s.accounts.(*fakeAccounts)
 	f.passwords = map[string]string{"editor": "correct-horse"}
 	f.taken = map[string]bool{"bob@example.org": true}
-	s.cfg.CORSOrigins = []string{"https://console.example.org"}
-	return s, f
+	s.cfg.ConsoleOrigin = "https://console.example.org"
+	tokens, err := emailchange.NewSigner([]byte(strings.Repeat("k", 32)), 24*time.Hour)
+	if err != nil {
+		panic(err)
+	}
+	mailer := &sentMail{}
+	s.email = &EmailChange{Tokens: tokens, Mailer: mailer}
+	return s, f, mailer
 }
 
 func send(s *Server, h http.HandlerFunc, method, body string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, "/", strings.NewReader(body))
-	sess := keycloak.Session{Subject: "editor", Username: "editor", Azp: "opendatahub-console"}
+	sess := keycloak.Session{Subject: "editor", Username: "editor", Azp: "opendatahub-console", SessionID: "sid-1"}
 	req = req.WithContext(context.WithValue(req.Context(), sessionKey{}, sess))
 	rec := httptest.NewRecorder()
 	h(rec, req)
@@ -171,14 +208,14 @@ func TestAccountOperationsActOnTheSessionSubjectOnly(t *testing.T) {
 	s, f := accountServer()
 	send(s, s.patchMe, http.MethodPatch, `{"firstName":"Edda"}`)
 	send(s, s.changePassword, http.MethodPut, `{"currentPassword":"correct-horse","newPassword":"a-longer-secret"}`)
-	send(s, s.changeEmail, http.MethodPost, `{"email":"edda@example.org","currentPassword":"a-longer-secret"}`)
+	send(s, s.requestEmailChange, http.MethodPost, `{"email":"edda@example.org","currentPassword":"a-longer-secret"}`)
 	send(s, s.myAccount, http.MethodGet, ``)
 	for _, subject := range f.subjects {
 		if subject != "editor" {
 			t.Errorf("acted on %q", subject)
 		}
 	}
-	if len(f.subjects) != 4 {
+	if len(f.subjects) != 5 {
 		t.Errorf("calls: %v", f.subjects)
 	}
 }
@@ -187,8 +224,11 @@ func TestChangePassword(t *testing.T) {
 	s, f := accountServer()
 
 	rec := send(s, s.changePassword, http.MethodPut, `{"currentPassword":"correct-horse","newPassword":"a-longer-secret"}`)
-	if rec.Code != http.StatusNoContent || f.passwords["editor"] != "a-longer-secret" {
+	if rec.Code != http.StatusOK || f.passwords["editor"] != "a-longer-secret" {
 		t.Fatalf("status %d, password %q", rec.Code, f.passwords["editor"])
+	}
+	if got, _ := decoded[map[string]bool](t, rec); !got["otherSessionsEnded"] || f.kept != "sid-1" {
+		t.Errorf("answer %v, session kept %q", got, f.kept)
 	}
 
 	for name, tc := range map[string]struct {
@@ -224,97 +264,6 @@ func TestChangePasswordOfAnAccountWithoutOne(t *testing.T) {
 	rec := send(s, s.changePassword, http.MethodPut, `{"currentPassword":"x","newPassword":"another-secret"}`)
 	if code, _ := errorCode(t, rec); rec.Code != http.StatusConflict || code != "password_not_set" {
 		t.Errorf("%d %s", rec.Code, code)
-	}
-}
-
-func TestChangeEmailLeavesItUnverifiedAndAnswersAccepted(t *testing.T) {
-	s, _ := accountServer()
-	asUser(s, s.me, "editor") // primes the directory cache, which the change must not leave stale
-	rec := send(s, s.changeEmail, http.MethodPost, `{"email":"edda@example.org","currentPassword":"correct-horse"}`)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	me, _ := decoded[meView](t, asUser(s, s.me, "editor"))
-	if me.Email != "edda@example.org" || me.EmailVerified {
-		t.Errorf("got %q verified=%v", me.Email, me.EmailVerified)
-	}
-}
-
-func TestChangeEmailSaysNothingAboutOtherAccounts(t *testing.T) {
-	s, _ := accountServer()
-	free := send(s, s.changeEmail, http.MethodPost, `{"email":"edda@example.org","currentPassword":"correct-horse"}`)
-	taken := send(s, s.changeEmail, http.MethodPost, `{"email":"bob@example.org","currentPassword":"correct-horse"}`)
-	if taken.Code != free.Code || taken.Body.String() != free.Body.String() {
-		t.Errorf("taken: %d %s, free: %d %s", taken.Code, taken.Body, free.Code, free.Body)
-	}
-	me, _ := decoded[meView](t, asUser(s, s.me, "editor"))
-	if me.Email != "edda@example.org" {
-		t.Errorf("the taken address was applied: %q", me.Email)
-	}
-}
-
-func TestChangeEmailIsRefusedWithoutTheRightPasswordOrAMail(t *testing.T) {
-	for name, tc := range map[string]struct {
-		body   string
-		mute   func(*fakeAccounts)
-		status int
-		code   string
-	}{
-		"wrong password": {`{"email":"edda@example.org","currentPassword":"nope"}`, func(*fakeAccounts) {}, 400, "invalid_current_password"},
-		"not an address": {`{"email":"edda","currentPassword":"correct-horse"}`, func(*fakeAccounts) {}, 400, "invalid_email"},
-		"with a name":    {`{"email":"Edda <edda@example.org>","currentPassword":"correct-horse"}`, func(*fakeAccounts) {}, 400, "invalid_email"},
-		"no domain dot":  {`{"email":"edda@localhost","currentPassword":"correct-horse"}`, func(*fakeAccounts) {}, 400, "invalid_email"},
-		"mail is down":   {`{"email":"edda@example.org","currentPassword":"correct-horse"}`, func(f *fakeAccounts) { f.mailDown = true }, 503, "mail_unavailable"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, f := accountServer()
-			tc.mute(f)
-			rec := send(s, s.changeEmail, http.MethodPost, tc.body)
-			if code, _ := errorCode(t, rec); rec.Code != tc.status || code != tc.code {
-				t.Errorf("%d %s", rec.Code, code)
-			}
-			if me, _ := decoded[meView](t, asUser(s, s.me, "editor")); me.Email != "editor@example.org" {
-				t.Errorf("the address changed to %q", me.Email)
-			}
-		})
-	}
-}
-
-func TestVerificationLinkLeadsBackToAConfiguredApp(t *testing.T) {
-	s, f := accountServer()
-	rec := send(s, s.changeEmail, http.MethodPost,
-		`{"email":"edda@example.org","currentPassword":"correct-horse","redirectUri":"https://console.example.org/profile"}`)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("%d %s", rec.Code, rec.Body)
-	}
-	if f.link != (account.Link{ClientID: "opendatahub-console", RedirectURI: "https://console.example.org/profile"}) {
-		t.Errorf("link %+v", f.link)
-	}
-
-	for _, uri := range []string{"https://evil.example/profile", "http://console.example.org/", "https://user@console.example.org/", "//console.example.org/", "javascript:alert(1)"} {
-		rec := send(s, s.changeEmail, http.MethodPost,
-			`{"email":"x@example.org","currentPassword":"correct-horse","redirectUri":"`+uri+`"}`)
-		if code, _ := errorCode(t, rec); rec.Code != http.StatusBadRequest || code != "invalid_redirect" {
-			t.Errorf("%s: %d %s", uri, rec.Code, code)
-		}
-	}
-}
-
-func TestResendVerification(t *testing.T) {
-	s, f := accountServer()
-	u := f.users["editor"]
-	u.EmailVerified = true
-	f.users["editor"] = u
-	if rec := send(s, s.resendVerification, http.MethodPost, ``); rec.Code != http.StatusConflict {
-		t.Errorf("a verified address: %d %s", rec.Code, rec.Body)
-	}
-	u.EmailVerified = false
-	f.users["editor"] = u
-	if rec := send(s, s.resendVerification, http.MethodPost, ``); rec.Code != http.StatusAccepted {
-		t.Errorf("an unverified address: %d %s", rec.Code, rec.Body)
-	}
-	if rec := send(s, s.resendVerification, http.MethodPost, `{"redirectUri":"https://console.example.org/profile"}`); rec.Code != http.StatusAccepted || f.link.RedirectURI == "" {
-		t.Errorf("with a link: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -364,7 +313,7 @@ func TestAccountRoutesTakeASessionOnly(t *testing.T) {
 	_, secret, _ := token.New()
 	for _, route := range []struct{ method, path string }{
 		{http.MethodPatch, "/v1/me"}, {http.MethodGet, "/v1/me/account"}, {http.MethodPut, "/v1/me/password"},
-		{http.MethodPost, "/v1/me/email"}, {http.MethodPost, "/v1/me/email/verification"},
+		{http.MethodPost, "/v1/me/email"}, {http.MethodPost, "/v1/me/email/confirm"},
 	} {
 		for header, want := range map[string]int{"": http.StatusUnauthorized, "Bearer " + secret: http.StatusForbidden} {
 			req := httptest.NewRequest(route.method, route.path, strings.NewReader(`{}`))

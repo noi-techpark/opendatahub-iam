@@ -34,7 +34,7 @@ With rootless podman instead of Docker, see the header of the `Makefile`.
 | http://localhost:4010 | console (sign in as `anna`, `walter` or `bob`; password = username). The console is a demo frontend kept outside this repository for now; without it the service serves `web/README.md` |
 | http://localhost:4011 | the edge (nginx `auth_request`) in front of the demo APIs for timeseries, content and parking |
 | http://localhost:8180 | Keycloak, realm `noi` (admin console: `admin` / `admin`) |
-| http://localhost:8025 | Mailpit, the inbox of every mail Keycloak sends, such as an email-change verification |
+| http://localhost:8025 | Mailpit, the inbox of every mail Keycloak and this service send, such as an email-change confirmation |
 
 The demo APIs themselves are not published on the host: they accept only JWTs
 signed by this service, which callers can obtain through the edge or the token endpoint.
@@ -197,9 +197,9 @@ mint tokens nor read its owner's data.
 | `GET /v1/me` | identity: `id`, `username`, `firstName`, `lastName`, `name` (the two joined), `email`, `emailVerified`, `locale` (the user's language, `null` while unset) |
 | `PATCH /v1/me` | `{"firstName"?, "lastName"?}`, at least one, 1 to 100 characters each; answers `/v1/me` |
 | `GET /v1/me/account` | what this account may change: `{canChangeName, canChangeEmail, canChangePassword}`; the last two are false for an account that has no password here |
-| `PUT /v1/me/password` | `{currentPassword, newPassword}` → 204; `invalid_current_password` or the backend's `password_policy` (its own explanation in `message`) are 400 |
-| `POST /v1/me/email` | `{email, currentPassword, redirectUri?}` → 202 whatever the address's state; the address is written unverified and the verification mail goes to it, or nothing changes and the answer is 503 `mail_unavailable` |
-| `POST /v1/me/email/verification` | `{redirectUri?}` → 202; sends the mail again; 409 when the address is already verified |
+| `PUT /v1/me/password` | `{currentPassword, newPassword}` → 200 `{otherSessionsEnded}`: every other sign-in of the person ends, the current one (the token's `sid`) and the API tokens stay; `invalid_current_password` or the backend's `password_policy` (its own explanation in `message`) are 400 |
+| `POST /v1/me/email` | `{email, currentPassword}` → 202 whatever the address's state; changes nothing and mails the new address a signed link to `<IAM_CONSOLE_ORIGIN>/profile/confirm-email`, or the answer is 503 `mail_unavailable` |
+| `POST /v1/me/email/confirm` | `{token}` from that link, same person signed in → the updated `/v1/me`; the address is now the account's, verified, and the old one is told; 400 `invalid_token`, 409 `email_taken` |
 | `GET` `PUT /v1/me/preferences` | the user's settings, `{"locale": "en" \| "it" \| "de" \| null}`; `PUT` replaces them: the `locale` key is required, a value outside `preferences.locales` or an unknown field is a 400, `null` clears it. Stored here, never written to Keycloak |
 | `GET /v1/me/apps` | the tools the user may open, ready to render: `[{id, label, url, icon, description, open}]`, first the open `tools` (`open: true`), then the `apiClients` entries that have a `tool` and on which the user holds a role (`id` is the client id); `icon` a short name or `null`, `description` a map of language tag to text (may be empty) |
 | `GET /v1/me/access` | current roles per API client, `[{clientId, label, roles: [{name, inherited}]}]`; only the clients where the user holds a role |
@@ -232,7 +232,6 @@ service's own client:
 | `GET /v1/admin/users/{user}/tokens` | active tokens of a user, by Keycloak id or username |
 | `DELETE /v1/admin/tokens/{id}` | revoke anyone's token; logged with operator, token and owner |
 
-`redirectUri` (optional) is where the mail's link leads back to: an origin in `IAM_CORS_ORIGINS`, checked again by Keycloak against the client the person signed in with.
 How these routes work and why is in `docs/account-management.md`.
 
 Browser apps on `IAM_CORS_ORIGINS` may call `/v1/me` and everything under it,
@@ -269,7 +268,15 @@ routes are not limited.
 | `IAM_CLIENT_TOKEN_TTL` | `5m` | lifetime of client credentials JWTs |
 | `IAM_ADMIN_ROLE` | `iam-admin` | role on `IAM_KEYCLOAK_CLIENT_ID` that admits a session to the operator routes |
 | `IAM_RATE_LIMIT_PER_MINUTE` | `300` | per client address, on the routes that relay credentials or write; `0` disables |
-| `IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE` | `5` | per person, on the account routes that check the current password or send the verification mail; `0` disables |
+| `IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE` | `5` | per person, on the account routes that check the current password or send the confirmation mail; `0` disables |
+| `IAM_SMTP_HOST` | empty | SMTP server for the mails IAM writes (the email change's confirmation and notice). Unset: the email address cannot be changed from the console. When set, the next three are required |
+| `IAM_SMTP_FROM` | none | sender, `Open Data Hub <noreply@example.org>` |
+| `IAM_EMAIL_CHANGE_SECRET` | none | HMAC key of the confirmation links, at least 32 characters; a secret (the chart reads it from the secret's `emailChangeSecret` key, and `IAM_SMTP_PASSWORD` from `smtpPassword`) |
+| `IAM_CONSOLE_ORIGIN` | none | origin of the console, where the link leads (`https://console.example.org`) |
+| `IAM_SMTP_PORT` / `IAM_SMTP_TLS` | `587` / `starttls` | `starttls`, `tls` (implicit) or `none` (a local catcher only) |
+| `IAM_SMTP_USERNAME` / `IAM_SMTP_PASSWORD` | empty | SMTP credentials, if the server asks; a secret |
+| `IAM_EMAIL_CHANGE_TTL` | `24h` | how long a confirmation link works |
+| `IAM_HELP_EMAIL` | empty | named in the notice to the old address as where to write when the change was not the person's |
 | `IAM_DB_MAX_CONNS` | `10` | connection pool size per replica |
 | `IAM_DB_STATEMENT_TIMEOUT` | `5s` | enforced by Postgres on every statement |
 
@@ -350,9 +357,9 @@ logged with its stack and answered with a 500 JSON error. Nothing from the
   narrower realm role. The client also has the direct access grant on, which
   is how the current password is checked; it is confidential, so only this
   service can use it.
-- SMTP configured on the realm, for the verification mail of an email change.
-  Without it the change is refused and nothing is written. The local stacks run
-  Mailpit for this.
+- SMTP configured on the realm, for the mails Keycloak sends itself (password
+  reset). The email change does not use it: IAM mails its own links (see
+  `IAM_SMTP_*`). The local stacks run Mailpit for both.
 - A public client for the console, with PKCE and an audience mapper adding
   `IAM_SESSION_AUDIENCE` to its access tokens.
 

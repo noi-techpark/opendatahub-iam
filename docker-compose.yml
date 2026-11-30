@@ -31,7 +31,7 @@ services:
     volumes:
       - ./keycloak/realm-noi-dev.json:/opt/keycloak/data/import/realm-noi-dev.json:ro,z
 
-  # Catches the mail Keycloak sends for an email change; the inbox is http://localhost:8025.
+  # Catches the mail Keycloak and IAM send, such as an email change's confirmation; the inbox is http://localhost:8025.
   mailpit:
     image: docker.io/axllent/mailpit:v1.29
     ports:
@@ -56,6 +56,12 @@ services:
       IAM_RATE_LIMIT_PER_MINUTE: ${IAM_RATE_LIMIT_PER_MINUTE:-300}
       IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE: ${IAM_ACCOUNT_RATE_LIMIT_PER_MINUTE:-5}
       IAM_JWT_TTL: ${IAM_JWT_TTL:-60s}
+      IAM_SMTP_HOST: mailpit
+      IAM_SMTP_PORT: "1025"
+      IAM_SMTP_TLS: none
+      IAM_SMTP_FROM: Open Data Hub <noreply@opendatahub.localhost>
+      IAM_EMAIL_CHANGE_SECRET: dev-email-change-secret-not-for-production
+      IAM_CONSOLE_ORIGIN: http://localhost:4010
     ports:
       - "127.0.0.1:4010:4010"
     volumes:
@@ -63,6 +69,7 @@ services:
     depends_on:
       - postgres
       - keycloak
+      - mailpit
 
   # The demo APIs sit behind the edge and are not published on the host:
   # they trust only JWTs the identity service signed, which only the edge

@@ -163,3 +163,52 @@ func TestDefaultLocalesAreNotShared(t *testing.T) {
 		t.Errorf("DefaultLocales mutated: %v", DefaultLocales)
 	}
 }
+
+func TestMailSettingsAreAllOrNone(t *testing.T) {
+	full := map[string]string{
+		"IAM_SMTP_HOST": "mailpit", "IAM_SMTP_PORT": "1025", "IAM_SMTP_TLS": "none",
+		"IAM_SMTP_FROM":           "Open Data Hub <noreply@opendatahub.example>",
+		"IAM_EMAIL_CHANGE_SECRET": strings.Repeat("s", 32),
+		"IAM_CONSOLE_ORIGIN":      "https://console.example.org",
+	}
+	for name, tc := range map[string]struct {
+		mute    func(map[string]string)
+		off     bool
+		problem string
+	}{
+		"complete":         {mute: func(map[string]string) {}},
+		"no server":        {mute: func(e map[string]string) { clear(e) }, off: true},
+		"no sender":        {mute: func(e map[string]string) { delete(e, "IAM_SMTP_FROM") }, problem: "IAM_SMTP_FROM"},
+		"short secret":     {mute: func(e map[string]string) { e["IAM_EMAIL_CHANGE_SECRET"] = "short" }, problem: "IAM_EMAIL_CHANGE_SECRET"},
+		"no console":       {mute: func(e map[string]string) { delete(e, "IAM_CONSOLE_ORIGIN") }, problem: "IAM_CONSOLE_ORIGIN"},
+		"console is a url": {mute: func(e map[string]string) { e["IAM_CONSOLE_ORIGIN"] = "https://console.example.org/app" }, problem: "IAM_CONSOLE_ORIGIN"},
+		"unknown tls":      {mute: func(e map[string]string) { e["IAM_SMTP_TLS"] = "ssl" }, problem: "IAM_SMTP_TLS"},
+		"bad lifetime":     {mute: func(e map[string]string) { e["IAM_EMAIL_CHANGE_TTL"] = "0s" }, problem: "IAM_EMAIL_CHANGE_TTL"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := map[string]string{}
+			for k, v := range full {
+				env[k] = v
+			}
+			tc.mute(env)
+			for k := range full {
+				t.Setenv(k, env[k])
+			}
+			t.Setenv("IAM_EMAIL_CHANGE_TTL", env["IAM_EMAIL_CHANGE_TTL"])
+			var c Config
+			err := c.loadMail()
+			switch {
+			case tc.problem != "":
+				if err == nil || !strings.Contains(err.Error(), tc.problem) {
+					t.Fatalf("got %v", err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case tc.off && c.SMTP.Host != "":
+				t.Errorf("mail is on: %+v", c.SMTP)
+			case !tc.off && (c.SMTP.Port != 1025 || c.ConsoleOrigin != "https://console.example.org" || c.EmailChangeTTL.Hours() != 24):
+				t.Errorf("got %+v", c)
+			}
+		})
+	}
+}

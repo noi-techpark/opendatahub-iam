@@ -6,7 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
+	"slices"
 	"sync"
 	"testing"
 
@@ -21,14 +21,14 @@ type fakeKeycloak struct {
 	password    string
 	hasPassword bool
 	otherEmail  string
-	smtpDown    bool
 	policy      string
 	refuse      map[string]int
 
 	puts      []map[string]any
-	verifyURL string
 	loggedOut []string
 	sessions  int
+	// open are the ids of the person's sessions as the admin API lists them.
+	open []string
 }
 
 func newFakeKeycloak() *fakeKeycloak {
@@ -76,16 +76,40 @@ func (f *fakeKeycloak) handler() http.Handler {
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("PUT "+admin+"/send-verify-email", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+admin+"/sessions", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
-		f.verifyURL = r.URL.RawQuery
-		f.mu.Unlock()
-		if f.smtpDown {
-			w.WriteHeader(http.StatusInternalServerError)
-			_, _ = w.Write([]byte(`{"errorMessage":"Failed to send verify email"}`))
+		defer f.mu.Unlock()
+		list := []map[string]string{}
+		for _, id := range f.open {
+			list = append(list, map[string]string{"id": id})
+		}
+		f.json(w, list)
+	})
+	mux.HandleFunc("DELETE /admin/realms/noi/sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		before := len(f.open)
+		f.open = slices.DeleteFunc(f.open, func(id string) bool { return id == r.PathValue("id") })
+		if len(f.open) == before {
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("GET /admin/realms/noi/users", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		holders := []map[string]string{}
+		switch r.URL.Query().Get("email") {
+		case f.otherEmail:
+			holders = append(holders, map[string]string{"id": "u2"})
+		case f.user["email"]:
+			holders = append(holders, map[string]string{"id": "u1"})
+		}
+		if r.URL.Query().Get("exact") != "true" {
+			holders = append(holders, map[string]string{"id": "u3"})
+		}
+		f.json(w, holders)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if status := f.refuse[r.Method+" "+r.URL.Path]; status != 0 {
@@ -233,55 +257,69 @@ func TestAGrantTheClientMayNotMakeIsUnavailableNotWrong(t *testing.T) {
 	}
 }
 
-func TestChangeEmailMarksItUnverifiedAndSendsTheLink(t *testing.T) {
+func TestSetVerifiedEmailWritesTheAddressAsVerified(t *testing.T) {
 	f := newFakeKeycloak()
+	f.user["emailVerified"] = false
 	a := accountsAgainst(t, f)
-	link := account.Link{ClientID: "opendatahub-console", RedirectURI: "https://console.example.org/profile"}
-	if err := a.ChangeEmail(t.Context(), "u1", "bob-secret", "robert@example.com", link); err != nil {
+	if err := a.SetVerifiedEmail(t.Context(), "u1", "robert@example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if f.user["email"] != "robert@example.com" || f.user["emailVerified"] != false {
+	if f.user["email"] != "robert@example.com" || f.user["emailVerified"] != true {
 		t.Errorf("user %v", f.user)
 	}
-	for _, want := range []string{"client_id=opendatahub-console", "redirect_uri=https%3A%2F%2Fconsole.example.org%2Fprofile"} {
-		if !strings.Contains(f.verifyURL, want) {
-			t.Errorf("verify query %q lacks %q", f.verifyURL, want)
+	if err := a.SetVerifiedEmail(t.Context(), "u1", f.otherEmail); !errors.Is(err, account.ErrEmailTaken) {
+		t.Errorf("an address in use: %v", err)
+	}
+}
+
+func TestCheckPasswordNeedsTheCurrentOneAndChangesNothing(t *testing.T) {
+	f := newFakeKeycloak()
+	a := accountsAgainst(t, f)
+	if err := a.CheckPassword(t.Context(), "u1", "guess"); !errors.Is(err, account.ErrWrongPassword) {
+		t.Fatalf("got %v", err)
+	}
+	if err := a.CheckPassword(t.Context(), "u1", "bob-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.puts) != 0 || f.sessions != 0 {
+		t.Errorf("writes %v, sessions left %d", f.puts, f.sessions)
+	}
+}
+
+func TestEmailInUseIgnoresTheAccountItself(t *testing.T) {
+	f := newFakeKeycloak()
+	a := accountsAgainst(t, f)
+	for email, want := range map[string]bool{f.otherEmail: true, "bob@example.com": false, "free@example.com": false} {
+		got, err := a.EmailInUse(t.Context(), email, "u1")
+		if err != nil || got != want {
+			t.Errorf("%s: %v, %v", email, got, err)
 		}
 	}
 }
 
-func TestChangeEmailNeedsTheCurrentPassword(t *testing.T) {
+func TestEndOtherSessionsKeepsTheCurrentOne(t *testing.T) {
 	f := newFakeKeycloak()
+	f.open = []string{"s-here", "s-phone", "s-laptop"}
 	a := accountsAgainst(t, f)
-	if err := a.ChangeEmail(t.Context(), "u1", "guess", "robert@example.com", account.Link{}); !errors.Is(err, account.ErrWrongPassword) {
-		t.Fatalf("got %v", err)
+	ended, err := a.EndOtherSessions(t.Context(), "u1", "s-here")
+	if err != nil || ended != 2 {
+		t.Fatalf("ended %d: %v", ended, err)
 	}
-	if f.user["email"] != "bob@example.com" || len(f.puts) != 0 {
-		t.Errorf("the address moved: %v", f.user)
+	if !slices.Equal(f.open, []string{"s-here"}) {
+		t.Errorf("sessions left: %v", f.open)
+	}
+	if ended, err := a.EndOtherSessions(t.Context(), "u1", "s-here"); err != nil || ended != 0 {
+		t.Errorf("nothing else to end: %d, %v", ended, err)
 	}
 }
 
-func TestChangeEmailRestoresTheAddressWhenNoMailCanBeSent(t *testing.T) {
+func TestEndOtherSessionsNeedsManageUsers(t *testing.T) {
 	f := newFakeKeycloak()
-	f.smtpDown = true
+	f.open = []string{"s-here", "s-phone"}
+	f.refuse["DELETE /admin/realms/noi/sessions/s-phone"] = http.StatusForbidden
 	a := accountsAgainst(t, f)
-	err := a.ChangeEmail(t.Context(), "u1", "bob-secret", "robert@example.com", account.Link{})
-	if !errors.Is(err, account.ErrMailUnavailable) {
-		t.Fatalf("got %v", err)
-	}
-	if f.user["email"] != "bob@example.com" || f.user["emailVerified"] != true {
-		t.Errorf("not restored: %v", f.user)
-	}
-}
-
-func TestChangeEmailReportsAnAddressInUse(t *testing.T) {
-	f := newFakeKeycloak()
-	a := accountsAgainst(t, f)
-	if err := a.ChangeEmail(t.Context(), "u1", "bob-secret", f.otherEmail, account.Link{}); !errors.Is(err, account.ErrEmailTaken) {
+	if _, err := a.EndOtherSessions(t.Context(), "u1", "s-here"); !errors.Is(err, account.ErrUnavailable) {
 		t.Errorf("got %v", err)
-	}
-	if err := a.ChangeEmail(t.Context(), "u1", "bob-secret", "BOB@example.com", account.Link{}); err != nil || len(f.puts) != 0 {
-		t.Errorf("the same address: %v, writes %v", err, f.puts)
 	}
 }
 

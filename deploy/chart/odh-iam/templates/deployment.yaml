@@ -36,6 +36,11 @@ spec:
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: databaseUrl } }
             - name: IAM_KEYCLOAK_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: keycloakClientSecret } }
+            # Read only when IAM_SMTP_HOST is set in env; keys absent from the secret leave them empty.
+            - name: IAM_EMAIL_CHANGE_SECRET
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: emailChangeSecret, optional: true } }
+            - name: IAM_SMTP_PASSWORD
+              valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: smtpPassword, optional: true } }
             {{- range .Values.config.services }}
             - name: {{ .keyEnv }}
               valueFrom: { secretKeyRef: { name: {{ $.Values.secretName }}, key: serviceKey{{ .name | title }} } }

@@ -13,13 +13,15 @@ import (
 
 // Session is a verified Keycloak access token of an interactive user.
 type Session struct {
-	Azp            string   `json:"azp"`
-	Audience       []string `json:"-"`
-	Subject        string   `json:"sub"`
-	Username       string   `json:"preferred_username"`
-	Email          string   `json:"email"`
-	Name           string   `json:"name"`
-	Type           string   `json:"typ"`
+	Azp      string   `json:"azp"`
+	Audience []string `json:"-"`
+	Subject  string   `json:"sub"`
+	// SessionID is Keycloak's id of the sign-in the token belongs to; empty when the token has no sid claim.
+	SessionID      string `json:"sid"`
+	Username       string `json:"preferred_username"`
+	Email          string `json:"email"`
+	Name           string `json:"name"`
+	Type           string `json:"typ"`
 	ResourceAccess map[string]struct {
 		Roles []string `json:"roles"`
 	} `json:"resource_access"`

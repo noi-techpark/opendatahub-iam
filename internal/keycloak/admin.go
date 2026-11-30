@@ -24,14 +24,13 @@ import (
 var ErrNotFound = errors.New("keycloak: not found")
 
 type User struct {
-	ID        string `json:"id"`
-	Username  string `json:"username"`
-	Email     string `json:"email"`
-	FirstName string `json:"firstName"`
-	LastName  string `json:"lastName"`
-	Enabled   bool   `json:"enabled"`
-	// EmailVerified is false from the moment an address is changed until the person follows the mail.
-	EmailVerified bool `json:"emailVerified"`
+	ID            string `json:"id"`
+	Username      string `json:"username"`
+	Email         string `json:"email"`
+	FirstName     string `json:"firstName"`
+	LastName      string `json:"lastName"`
+	Enabled       bool   `json:"enabled"`
+	EmailVerified bool   `json:"emailVerified"`
 }
 
 type Admin struct {

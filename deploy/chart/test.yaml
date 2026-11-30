@@ -27,6 +27,7 @@ env:
   IAM_KEYCLOAK_URL: https://auth.opendatahub.testingmachine.eu/auth
   IAM_KEYCLOAK_REALM: noi
   IAM_CORS_ORIGINS: https://discovery.opendatahub.testingmachine.eu,https://console.opendatahub.testingmachine.eu,https://backoffice.opendatahub.testingmachine.eu
+  IAM_CONSOLE_ORIGIN: https://console.opendatahub.testingmachine.eu
 
 # Lists replace rather than merge, so the clients are repeated to add the url.
 config:

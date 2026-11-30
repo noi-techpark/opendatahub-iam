@@ -28,6 +28,8 @@ type Server struct {
 	prefs    preferenceStore
 	data     dataStore
 	accounts AccountStore
+	// Nil when the service has no mail server.
+	email    *EmailChange
 	sessions *keycloak.Verifier
 	dir      *directory.Directory
 	issuer   *issuer.Issuer
@@ -40,7 +42,7 @@ type Server struct {
 	accountLimit *ratelimit.Limiter
 }
 
-func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *directory.Directory, accounts AccountStore, iss *issuer.Issuer, ui fs.FS) *Server {
+func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *directory.Directory, accounts AccountStore, email *EmailChange, iss *issuer.Issuer, ui fs.FS) *Server {
 	clients := cfg.APIClientIDs()
 	return &Server{
 		cfg:      cfg,
@@ -48,6 +50,7 @@ func New(cfg config.Config, st *store.Store, sessions *keycloak.Verifier, dir *d
 		prefs:    st,
 		data:     st,
 		accounts: accounts,
+		email:    email,
 		sessions: sessions,
 		dir:      dir,
 		issuer:   iss,
@@ -79,8 +82,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PATCH /v1/me", self(s.patchMe))
 	mux.Handle("GET /v1/me/account", self(s.myAccount))
 	mux.Handle("PUT /v1/me/password", self(s.changePassword))
-	mux.Handle("POST /v1/me/email", self(s.changeEmail))
-	mux.Handle("POST /v1/me/email/verification", self(s.resendVerification))
+	mux.Handle("POST /v1/me/email", self(s.requestEmailChange))
+	mux.Handle("POST /v1/me/email/confirm", self(s.confirmEmailChange))
 	mux.Handle("GET /v1/me/preferences", self(s.getPreferences))
 	mux.Handle("PUT /v1/me/preferences", self(s.putPreferences))
 	mux.Handle("GET /v1/me/apps", self(s.myApps))

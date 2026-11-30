@@ -1,15 +1,12 @@
 package server
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/mail"
-	"net/url"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -36,10 +33,17 @@ type AccountStore interface {
 	// UpdateName changes the fields that are not nil.
 	UpdateName(ctx context.Context, subject string, firstName, lastName *string) error
 	ChangePassword(ctx context.Context, subject, current, next string) error
-	// ChangeEmail leaves the address unverified and sends the verification;
-	// it changes nothing when it cannot send.
-	ChangeEmail(ctx context.Context, subject, current, email string, link account.Link) error
-	ResendVerification(ctx context.Context, subject string, link account.Link) error
+	// EndOtherSessions ends every sign-in of the person except keepSession
+	// and says how many it ended.
+	EndOtherSessions(ctx context.Context, subject, keepSession string) (int, error)
+	// CheckPassword returns account.ErrWrongPassword or account.ErrNoPassword
+	// unless current is the person's password.
+	CheckPassword(ctx context.Context, subject, current string) error
+	// EmailInUse says whether an account other than exceptSubject holds the address.
+	EmailInUse(ctx context.Context, email, exceptSubject string) (bool, error)
+	// SetVerifiedEmail writes an address the person has proved to read;
+	// account.ErrEmailTaken when another account holds it.
+	SetVerifiedEmail(ctx context.Context, subject, email string) error
 }
 
 type accountView struct {
@@ -54,7 +58,7 @@ func (s *Server) myAccount(w http.ResponseWriter, r *http.Request) {
 		s.accountFailure(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, accountView{caps.Name, caps.Email, caps.Password})
+	writeJSON(w, http.StatusOK, accountView{caps.Name, caps.Email && s.email != nil, caps.Password})
 }
 
 func (s *Server) patchMe(w http.ResponseWriter, r *http.Request) {
@@ -109,108 +113,26 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 		s.accountFailure(w, r, err)
 		return
 	}
-	s.audit(r, "password")
-	w.WriteHeader(http.StatusNoContent)
+	ended, ok := s.endOtherSessions(r)
+	s.audit(r, "password", "sessionsEnded", ended)
+	writeJSON(w, http.StatusOK, map[string]bool{"otherSessionsEnded": ok})
 }
 
-// changeEmail answers the same 202 whether the address is free, taken by
-// another account or already the person's own, so the route says nothing
-// about who else holds an address.
-func (s *Server) changeEmail(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		Email           string `json:"email"`
-		CurrentPassword string `json:"currentPassword"`
-		RedirectURI     string `json:"redirectUri"`
-	}
-	if !decodeAccountBody(w, r.Body, &in) {
-		return
-	}
-	email := strings.TrimSpace(in.Email)
-	if !validEmail(email) {
-		writeError(w, http.StatusBadRequest, "invalid_email", "Enter an email address such as name@example.org.")
-		return
-	}
-	if in.CurrentPassword == "" || len(in.CurrentPassword) > maxPasswordBytes {
-		writeError(w, http.StatusBadRequest, "invalid_current_password", "Enter your current password.")
-		return
-	}
-	link, ok := s.verificationLink(w, r, in.RedirectURI)
-	if !ok {
-		return
-	}
+// endOtherSessions signs the person out everywhere but here after a password
+// change. The change itself has been made, so a failure here is reported to
+// the person through the answer, not as a failed change.
+func (s *Server) endOtherSessions(r *http.Request) (int, bool) {
 	sess := sessionFrom(r)
-	if !s.allowAccountChange(w, sess.Subject) {
-		return
+	if sess.SessionID == "" {
+		logger.Get(r.Context()).Warn("other sessions not ended: the token has no sid", "subject", sess.Subject)
+		return 0, false
 	}
-	err := s.accounts.ChangeEmail(r.Context(), sess.Subject, in.CurrentPassword, email, link)
-	if errors.Is(err, account.ErrEmailTaken) {
-		logger.Get(r.Context()).Info("email change not applied", "subject", sess.Subject, "reason", "address in use")
-		err = nil
-	}
+	ended, err := s.accounts.EndOtherSessions(r.Context(), sess.Subject, sess.SessionID)
 	if err != nil {
-		s.accountFailure(w, r, err)
-		return
+		logger.Get(r.Context()).Error("other sessions not ended", "subject", sess.Subject, "err", err)
+		return ended, false
 	}
-	s.audit(r, "email")
-	s.refreshIdentity(r)
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "verification_sent"})
-}
-
-func (s *Server) resendVerification(w http.ResponseWriter, r *http.Request) {
-	var in struct {
-		RedirectURI string `json:"redirectUri"`
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxAccountBodyBytes+1))
-	if err != nil || len(body) > maxAccountBodyBytes {
-		writeError(w, http.StatusBadRequest, "invalid_body", "The body is not the JSON this route takes.")
-		return
-	}
-	if len(bytes.TrimSpace(body)) > 0 && !decodeAccountBody(w, bytes.NewReader(body), &in) {
-		return
-	}
-	link, ok := s.verificationLink(w, r, in.RedirectURI)
-	if !ok {
-		return
-	}
-	sess := sessionFrom(r)
-	id, err := s.dir.Identity(r.Context(), sess.Subject, true)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	switch {
-	case id.User.Email == "":
-		writeError(w, http.StatusConflict, "no_email", "The account has no email address to verify.")
-		return
-	case id.User.EmailVerified:
-		writeError(w, http.StatusConflict, "already_verified", "The email address is already verified.")
-		return
-	}
-	if !s.allowAccountChange(w, sess.Subject) {
-		return
-	}
-	if err := s.accounts.ResendVerification(r.Context(), sess.Subject, link); err != nil {
-		s.accountFailure(w, r, err)
-		return
-	}
-	s.audit(r, "email-verification")
-	writeJSON(w, http.StatusAccepted, map[string]string{"status": "verification_sent"})
-}
-
-// verificationLink checks where the mail's link may lead back to: an origin
-// the service already trusts for browser calls. The backend checks it again
-// against the client the person signed in with.
-func (s *Server) verificationLink(w http.ResponseWriter, r *http.Request, redirect string) (account.Link, bool) {
-	if redirect == "" {
-		return account.Link{}, true
-	}
-	u, err := url.Parse(redirect)
-	if err != nil || u.User != nil || u.Host == "" || u.Fragment != "" ||
-		!slices.Contains(s.cfg.CORSOrigins, u.Scheme+"://"+u.Host) {
-		writeError(w, http.StatusBadRequest, "invalid_redirect", "The address to return to is not one of this service's apps.")
-		return account.Link{}, false
-	}
-	return account.Link{ClientID: sessionFrom(r).Azp, RedirectURI: redirect}, true
+	return ended, true
 }
 
 func (s *Server) allowAccountChange(w http.ResponseWriter, subject string) bool {
@@ -236,7 +158,7 @@ func (s *Server) accountFailure(w http.ResponseWriter, r *http.Request, err erro
 	case errors.As(err, &policy):
 		writeError(w, http.StatusBadRequest, "password_policy", policy.Reason)
 	case errors.Is(err, account.ErrMailUnavailable):
-		writeError(w, http.StatusServiceUnavailable, "mail_unavailable", "The verification mail could not be sent; nothing was changed.")
+		writeError(w, http.StatusServiceUnavailable, "mail_unavailable", "The confirmation mail could not be sent; nothing was changed.")
 	case errors.Is(err, account.ErrUnavailable):
 		logger.Get(r.Context()).Error("account backend refused the service", "err", err)
 		writeError(w, http.StatusServiceUnavailable, "account_unavailable", "Account changes are not available right now.")
@@ -255,10 +177,11 @@ func (s *Server) refreshIdentity(r *http.Request) {
 	}
 }
 
-func (s *Server) audit(r *http.Request, change string) {
+func (s *Server) audit(r *http.Request, change string, extra ...any) {
 	sess := sessionFrom(r)
-	logger.Get(r.Context()).Info("account changed",
-		"subject", sess.Subject, "username", sess.Username, "change", change, "client", sess.Azp)
+	logger.Get(r.Context()).Info("account changed", append([]any{
+		"subject", sess.Subject, "username", sess.Username, "change", change, "client", sess.Azp,
+	}, extra...)...)
 }
 
 func decodeAccountBody(w http.ResponseWriter, body io.Reader, into any) bool {
@@ -283,7 +206,7 @@ func trimmedName(name *string) (*string, bool) {
 	return &trimmed, ok
 }
 
-// validEmail accepts a bare address only; Keycloak applies its own check as well.
+// validEmail accepts a bare address only; the backend applies its own check as well.
 func validEmail(email string) bool {
 	if email == "" || len(email) > maxEmailBytes {
 		return false
