@@ -36,11 +36,15 @@ jobs:
       - run: go test ./...
 
   # Image and deploys stay off until the repository variable DEPLOY_ENABLED is
-  # 'true'. test deploys from main, prod from the prod branch.
+  # 'true'. test deploys from main, and from feat/frontend-integration until it is
+  # merged, to the Scaleway cluster dev-scw (namespace core); prod from the prod
+  # branch to EKS.
   image:
     runs-on: ubuntu-24.04
     needs: test
-    if: vars.DEPLOY_ENABLED == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prod')
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/frontend-integration' || github.ref == 'refs/heads/prod')
     permissions:
       contents: read
       packages: write
@@ -59,7 +63,9 @@ jobs:
 
   deploy-test:
     runs-on: ubuntu-24.04
-    if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/main'
+    if: >-
+      vars.DEPLOY_ENABLED == 'true' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/frontend-integration')
     needs: [test, image]
     environment: test
     concurrency: deploy-test
@@ -84,16 +90,34 @@ jobs:
           yq -i '.secrets.serviceKeyCatalog = strenv(IAM_SERVICE_KEY_CATALOG)' deploy/chart/test.yaml
 
       - name: Deploy on cluster
-        uses: noi-techpark/github-actions/helm-deploy@v3
+        uses: noi-techpark/github-actions/helm-deploy-scw@v3
         with:
           k8s-name: odh-iam
           k8s-namespace: core
           chart-path: deploy/chart/odh-iam
           values-file: deploy/chart/test.yaml
-          aws-access-key-id: ${{ secrets[vars.AWS_KEY_ID] }}
-          aws-secret-access-key: ${{ secrets[vars.AWS_KEY_SECRET] }}
-          aws-eks-cluster-name: aws-main-eu-01
-          aws-region: eu-west-1
+          scw-access-key: ${{ secrets.SCW_DEV_ACCESS_KEY_ID }}
+          scw-secret-key: ${{ secrets.SCW_DEV_ACCESS_KEY_SECRET }}
+          timeout: 5m
+          atomic: "true"
+
+      # ingress-nginx reads the headers it sends to the hook from a ConfigMap. The ingresses of the
+      # timeseries and content APIs name these two; the catalog's chart renders its own. The kubeconfig
+      # the deploy step installed asks the scw CLI for a token, which needs the keys again.
+      - name: Hook headers of the timeseries and content APIs
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCW_DEV_ACCESS_KEY_ID }}
+          SCW_SECRET_KEY: ${{ secrets.SCW_DEV_ACCESS_KEY_SECRET }}
+          SCW_DEFAULT_REGION: fr-par
+          IAM_SERVICE_KEY_TIMESERIES: ${{ secrets.IAM_SERVICE_KEY_TIMESERIES }}
+          IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
+        run: |
+          apply_headers() {
+            kubectl -n core create configmap "$1" --from-literal=X-Service-Key="$2" --dry-run=client -o yaml |
+              kubectl -n core apply -f -
+          }
+          apply_headers odh-iam-auth-headers-timeseries "$IAM_SERVICE_KEY_TIMESERIES"
+          apply_headers odh-iam-auth-headers "$IAM_SERVICE_KEY_CONTENT"
 
   deploy-prod:
     runs-on: ubuntu-24.04
