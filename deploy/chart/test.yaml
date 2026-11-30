@@ -21,13 +21,18 @@ imagePullSecrets:
 ingress:
   host: account.opendatahub.testingmachine.eu
   className: nginx
+  # The host's DNS points straight at the load balancer of the cluster, so the namespaced issuer of
+  # core answers the HTTP-01 challenge there.
+  annotations:
+    cert-manager.io/issuer: letsencrypt-prod
+  tlsSecretName: odh-iam-tls
 
 env:
   IAM_PUBLIC_URL: https://account.opendatahub.testingmachine.eu
   IAM_KEYCLOAK_URL: https://auth.opendatahub.testingmachine.eu/auth
   IAM_KEYCLOAK_REALM: noi
-  IAM_CORS_ORIGINS: https://discovery.opendatahub.testingmachine.eu,https://console.opendatahub.testingmachine.eu,https://backoffice.opendatahub.testingmachine.eu
-  IAM_CONSOLE_ORIGIN: https://console.opendatahub.testingmachine.eu
+  IAM_CORS_ORIGINS: https://discovery-v2.opendatahub.testingmachine.eu,https://console-v2.opendatahub.testingmachine.eu,https://backoffice-v2.opendatahub.testingmachine.eu,https://databrowser-v2.opendatahub.testingmachine.eu,https://analytics-v2.opendatahub.testingmachine.eu
+  IAM_CONSOLE_ORIGIN: https://console-v2.opendatahub.testingmachine.eu
 
 # Lists replace rather than merge, so the clients are repeated to add the url.
 config:
@@ -40,13 +45,13 @@ config:
       label: Catalog
       tool:
         label: Backoffice
-        url: https://backoffice.opendatahub.testingmachine.eu/
+        url: https://backoffice-v2.opendatahub.testingmachine.eu/
         icon: database
   # Open to every signed-in user; they need no role.
   tools:
     - id: databrowser
       label: Data Browser
-      url: https://databrowser.opendatahub.testingmachine.eu
+      url: https://databrowser-v2.opendatahub.testingmachine.eu
       icon: table
       description:
         en: "Search, filter and explore regularly updated Open Data in machine-readable formats."
@@ -54,7 +59,7 @@ config:
         de: "Regelmäßig aktualisierte Open Data in maschinenlesbaren Formaten suchen, filtern und erkunden."
     - id: analytics
       label: Analytics
-      url: https://analytics.opendatahub.testingmachine.eu
+      url: https://analytics-v2.opendatahub.testingmachine.eu
       icon: chart-line
       description:
         en: "Near-real time and historical data from sensors and stations, in context."

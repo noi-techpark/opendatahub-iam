@@ -24,6 +24,9 @@ ingress:
   host: account.scw.opendatahub.testingmachine.eu
   className: nginx
   annotations: {}
+  # Secret of the host's certificate. Set it together with a cert-manager.io/issuer annotation when
+  # the ingress terminates TLS itself; left empty, TLS is terminated in front of the cluster.
+  tlsSecretName: ""
 
 env:
   IAM_PUBLIC_URL: https://account.scw.opendatahub.testingmachine.eu
