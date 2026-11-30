@@ -380,7 +380,7 @@ test, the `prod` branch to prod.
 Deploys are off until the repository variable `DEPLOY_ENABLED` is `true` and
 the `test` and `prod` environments hold their secrets (`IAM_DATABASE_URL`,
 `IAM_KEYCLOAK_CLIENT_SECRET`, `IAM_SERVICE_KEY_TIMESERIES`,
-`IAM_SERVICE_KEY_CONTENT`, `IAM_SERVICE_KEY_CATALOG`) and the `AWS_KEY_ID` and
+`IAM_SERVICE_KEY_CONTENT`, `IAM_SERVICE_KEY_CATALOG`, and for test also `IAM_EMAIL_CHANGE_SECRET`, read only once `IAM_SMTP_HOST` is set) and the `AWS_KEY_ID` and
 `AWS_KEY_SECRET` variables. Until then a push only runs the tests; the image
 is not built either.
 

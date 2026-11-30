@@ -79,6 +79,7 @@ jobs:
           IAM_SERVICE_KEY_TIMESERIES: ${{ secrets.IAM_SERVICE_KEY_TIMESERIES }}
           IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
           IAM_SERVICE_KEY_CATALOG: ${{ secrets.IAM_SERVICE_KEY_CATALOG }}
+          IAM_EMAIL_CHANGE_SECRET: ${{ secrets.IAM_EMAIL_CHANGE_SECRET }}
         run: |
           yq -i '.image.repository = strenv(IMAGE)' deploy/chart/test.yaml
           yq -i '.image.tag = strenv(TAG)' deploy/chart/test.yaml
@@ -88,6 +89,7 @@ jobs:
           yq -i '.secrets.serviceKeyTimeseries = strenv(IAM_SERVICE_KEY_TIMESERIES)' deploy/chart/test.yaml
           yq -i '.secrets.serviceKeyContent = strenv(IAM_SERVICE_KEY_CONTENT)' deploy/chart/test.yaml
           yq -i '.secrets.serviceKeyCatalog = strenv(IAM_SERVICE_KEY_CATALOG)' deploy/chart/test.yaml
+          yq -i '.secrets.emailChangeSecret = strenv(IAM_EMAIL_CHANGE_SECRET)' deploy/chart/test.yaml
 
       - name: Deploy on cluster
         uses: noi-techpark/github-actions/helm-deploy-scw@v3
