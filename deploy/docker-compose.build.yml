@@ -1,0 +1,7 @@
+# The image the workflow builds and pushes through noi-techpark/github-actions/docker-build-and-push.
+services:
+  iam:
+    image: ${DOCKER_IMAGE:?}:${DOCKER_TAG:?}
+    build:
+      context: ..
+      dockerfile: Dockerfile

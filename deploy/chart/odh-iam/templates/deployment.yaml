@@ -33,7 +33,11 @@ spec:
               value: {{ $v | quote }}
             {{- end }}
             - name: IAM_DATABASE_URL
+              {{- if .Values.database.servicebindName }}
+              valueFrom: { secretKeyRef: { name: {{ .Values.database.servicebindName }}, key: uri } }
+              {{- else }}
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: databaseUrl } }
+              {{- end }}
             - name: IAM_KEYCLOAK_CLIENT_SECRET
               valueFrom: { secretKeyRef: { name: {{ .Values.secretName }}, key: keycloakClientSecret } }
             # Read only when IAM_SMTP_HOST is set in env; keys absent from the secret leave them empty.

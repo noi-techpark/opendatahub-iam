@@ -5,8 +5,8 @@ on:
   pull_request:
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}
-  TAG: ${{ github.sha }}
+  DOCKER_IMAGE: ghcr.io/${{ github.repository }}
+  DOCKER_TAG: ${{ github.sha }}
 
 jobs:
   test:
@@ -35,56 +35,53 @@ jobs:
       - run: go vet ./...
       - run: go test ./...
 
-  # Image and deploys stay off until the repository variable DEPLOY_ENABLED is
-  # 'true'. test deploys from main, and from feat/frontend-integration until it is
-  # merged, to the Scaleway cluster dev-scw (namespace core); prod from the prod
-  # branch to EKS.
-  image:
-    runs-on: ubuntu-24.04
-    needs: test
-    if: >-
-      vars.DEPLOY_ENABLED == 'true' &&
-      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/frontend-integration' || github.ref == 'refs/heads/prod')
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          push: true
-          tags: ${{ env.IMAGE }}:${{ env.TAG }}
-
+  # Deploys stay off until the repository variable DEPLOY_ENABLED is 'true'. test
+  # deploys from main, and from feat/frontend-integration until it is merged, to
+  # the Scaleway cluster dev-scw (namespace core), with the database of the
+  # cluster's Secret iam-postgres-svcbind; prod from the prod branch to EKS, with
+  # IAM_DATABASE_URL of its environment. Each builds its own image.
   deploy-test:
     runs-on: ubuntu-24.04
     if: >-
       vars.DEPLOY_ENABLED == 'true' &&
       (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat/frontend-integration')
-    needs: [test, image]
+    needs: test
     environment: test
     concurrency: deploy-test
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build and push images
+        uses: noi-techpark/github-actions/docker-build-and-push@v2
+        with:
+          working-directory: deploy
+          docker-username: ${{ github.actor }}
+          docker-password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add an "unstable" docker tag
+        if: github.ref == 'refs/heads/main'
+        uses: shrink/actions-docker-registry-tag@v4
+        with:
+          registry: ghcr.io
+          repository: ${{ github.repository }}
+          target: ${{ env.DOCKER_TAG }}
+          tags: |
+            unstable
+
       - name: Customize test.yaml
         env:
-          IAM_DATABASE_URL: ${{ secrets.IAM_DATABASE_URL }}
           IAM_KEYCLOAK_CLIENT_SECRET: ${{ secrets.IAM_KEYCLOAK_CLIENT_SECRET }}
           IAM_SERVICE_KEY_TIMESERIES: ${{ secrets.IAM_SERVICE_KEY_TIMESERIES }}
           IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
           IAM_SERVICE_KEY_CATALOG: ${{ secrets.IAM_SERVICE_KEY_CATALOG }}
           IAM_EMAIL_CHANGE_SECRET: ${{ secrets.IAM_EMAIL_CHANGE_SECRET }}
         run: |
-          yq -i '.image.repository = strenv(IMAGE)' deploy/chart/test.yaml
-          yq -i '.image.tag = strenv(TAG)' deploy/chart/test.yaml
+          yq -i '.image.repository = strenv(DOCKER_IMAGE)' deploy/chart/test.yaml
+          yq -i '.image.tag = strenv(DOCKER_TAG)' deploy/chart/test.yaml
 
-          yq -i '.secrets.databaseUrl = strenv(IAM_DATABASE_URL)' deploy/chart/test.yaml
           yq -i '.secrets.keycloakClientSecret = strenv(IAM_KEYCLOAK_CLIENT_SECRET)' deploy/chart/test.yaml
           yq -i '.secrets.serviceKeyTimeseries = strenv(IAM_SERVICE_KEY_TIMESERIES)' deploy/chart/test.yaml
           yq -i '.secrets.serviceKeyContent = strenv(IAM_SERVICE_KEY_CONTENT)' deploy/chart/test.yaml
@@ -124,11 +121,30 @@ jobs:
   deploy-prod:
     runs-on: ubuntu-24.04
     if: vars.DEPLOY_ENABLED == 'true' && github.ref == 'refs/heads/prod'
-    needs: [test, image]
+    needs: test
     environment: prod
     concurrency: deploy-prod
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
+
+      - name: Build and push images
+        uses: noi-techpark/github-actions/docker-build-and-push@v2
+        with:
+          working-directory: deploy
+          docker-username: ${{ github.actor }}
+          docker-password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Add a "latest" docker tag
+        uses: shrink/actions-docker-registry-tag@v4
+        with:
+          registry: ghcr.io
+          repository: ${{ github.repository }}
+          target: ${{ env.DOCKER_TAG }}
+          tags: |
+            latest
 
       - name: Customize prod.yaml
         env:
@@ -138,8 +154,8 @@ jobs:
           IAM_SERVICE_KEY_CONTENT: ${{ secrets.IAM_SERVICE_KEY_CONTENT }}
           IAM_SERVICE_KEY_CATALOG: ${{ secrets.IAM_SERVICE_KEY_CATALOG }}
         run: |
-          yq -i '.image.repository = strenv(IMAGE)' deploy/chart/prod.yaml
-          yq -i '.image.tag = strenv(TAG)' deploy/chart/prod.yaml
+          yq -i '.image.repository = strenv(DOCKER_IMAGE)' deploy/chart/prod.yaml
+          yq -i '.image.tag = strenv(DOCKER_TAG)' deploy/chart/prod.yaml
 
           yq -i '.secrets.databaseUrl = strenv(IAM_DATABASE_URL)' deploy/chart/prod.yaml
           yq -i '.secrets.keycloakClientSecret = strenv(IAM_KEYCLOAK_CLIENT_SECRET)' deploy/chart/prod.yaml

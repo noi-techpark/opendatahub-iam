@@ -5,8 +5,14 @@ image:
   tag: dev
   pullPolicy: Always
 
-# Secret with keys databaseUrl, keycloakClientSecret and one
-# serviceKey<Name> per service below. Either created outside the chart or
+# Secret of type servicebinding.io/postgresql, created outside the chart, whose
+# key `uri` is IAM_DATABASE_URL. Left empty, IAM_DATABASE_URL is the key
+# databaseUrl of secretName.
+database:
+  servicebindName: ""
+
+# Secret with keys databaseUrl (unless database.servicebindName is set),
+# keycloakClientSecret and one serviceKey<Name> per service below. Either created outside the chart or
 # rendered from `secrets` below, which the deploy workflow fills (yq) from
 # repository secrets; values committed here stay empty. Every service below
 # needs its serviceKey<Name> key in that Secret (the Deployment reads it at

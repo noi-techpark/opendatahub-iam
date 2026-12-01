@@ -377,12 +377,21 @@ placeholders under `secrets`; `.github/workflows/main.yml` fills them with yq
 from the GitHub environment of the same name when it deploys: `main` goes to
 test, the `prod` branch to prod.
 
+Each deploy builds the image `ghcr.io/noi-techpark/opendatahub-iam:<commit>`
+from `deploy/docker-compose.build.yml` (tagged `unstable` from `main`, `latest`
+from `prod`). In test, `IAM_DATABASE_URL` is the key `uri` of the cluster's
+service binding Secret `iam-postgres-svcbind` (`database.servicebindName`);
+prod has no such Secret and takes it from the environment secret
+`IAM_DATABASE_URL`.
+
 Deploys are off until the repository variable `DEPLOY_ENABLED` is `true` and
-the `test` and `prod` environments hold their secrets (`IAM_DATABASE_URL`,
-`IAM_KEYCLOAK_CLIENT_SECRET`, `IAM_SERVICE_KEY_TIMESERIES`,
-`IAM_SERVICE_KEY_CONTENT`, `IAM_SERVICE_KEY_CATALOG`, and for test also `IAM_EMAIL_CHANGE_SECRET`, read only once `IAM_SMTP_HOST` is set) and the `AWS_KEY_ID` and
-`AWS_KEY_SECRET` variables. Until then a push only runs the tests; the image
-is not built either.
+the `test` and `prod` environments hold their secrets
+(`IAM_KEYCLOAK_CLIENT_SECRET`, `IAM_SERVICE_KEY_TIMESERIES`,
+`IAM_SERVICE_KEY_CONTENT`, `IAM_SERVICE_KEY_CATALOG`; for test also
+`IAM_EMAIL_CHANGE_SECRET`, read only once `IAM_SMTP_HOST` is set, and
+`SCW_DEV_ACCESS_KEY_ID` and `SCW_DEV_ACCESS_KEY_SECRET`; for prod also
+`IAM_DATABASE_URL`) and the `AWS_KEY_ID` and `AWS_KEY_SECRET` variables.
+Until then a push only runs the tests; the image is not built either.
 
 **Upgrade note.** The catalog service is in the chart's default `config`, so
 the Deployment now reads `serviceKeyCatalog` from the Secret. A release whose
