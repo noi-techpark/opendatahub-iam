@@ -23,18 +23,15 @@ imagePullSecrets:
 ingress:
   host: account.opendatahub.testingmachine.eu
   className: nginx
-  # The host's DNS points straight at the load balancer of the cluster, so the namespaced issuer of
-  # core answers the HTTP-01 challenge there.
-  annotations:
-    cert-manager.io/issuer: letsencrypt-prod
-  tlsSecretName: odh-iam-tls
+  # TLS ends at the test Caddy proxy (infrastructure ansible/files/proxy/proxy-test/account.opendatahub.testingmachine.eu.caddy),
+  # which forwards over HTTP to the cluster's ingress load balancer, as for the databrowser.
 
 env:
   IAM_PUBLIC_URL: https://account.opendatahub.testingmachine.eu
   IAM_KEYCLOAK_URL: https://auth.opendatahub.testingmachine.eu/auth
   IAM_KEYCLOAK_REALM: noi
-  IAM_CORS_ORIGINS: https://discovery-v2.opendatahub.testingmachine.eu,https://console-v2.opendatahub.testingmachine.eu,https://backoffice-v2.opendatahub.testingmachine.eu,https://databrowser-v2.opendatahub.testingmachine.eu,https://analytics.opendatahub.testingmachine.eu
-  IAM_CONSOLE_ORIGIN: https://console-v2.opendatahub.testingmachine.eu
+  IAM_CORS_ORIGINS: https://discovery-v2.opendatahub.testingmachine.eu,https://console.opendatahub.testingmachine.eu,https://backoffice.opendatahub.testingmachine.eu,https://databrowser-v2.opendatahub.testingmachine.eu,https://analytics.opendatahub.testingmachine.eu
+  IAM_CONSOLE_ORIGIN: https://console.opendatahub.testingmachine.eu
 
 # Lists replace rather than merge, so the clients are repeated to add the url.
 config:
@@ -47,7 +44,7 @@ config:
       label: Catalog
       tool:
         label: Backoffice
-        url: https://backoffice-v2.opendatahub.testingmachine.eu/
+        url: https://backoffice.opendatahub.testingmachine.eu/
         icon: database
   # Open to every signed-in user; they need no role.
   tools:

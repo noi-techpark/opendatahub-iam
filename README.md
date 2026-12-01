@@ -369,7 +369,7 @@ logged with its stack and answered with a 500 JSON error. Nothing from the
 two environments (`account.opendatahub.testingmachine.eu` and
 `account.opendatahub.com`, Keycloak realm `noi` on the matching `auth.` host,
 CORS origins of the apps: the `-v2` hosts in test, for example
-`console-v2.opendatahub.testingmachine.eu`). Test terminates TLS at the
+`console.opendatahub.testingmachine.eu`). Test terminates TLS at the
 ingress: its DNS name is a CNAME of the dev-scw load balancer and the issuer
 `letsencrypt-prod` of the namespace `core` answers the HTTP-01 challenge
 (`ingress.tlsSecretName`). Secrets are empty
