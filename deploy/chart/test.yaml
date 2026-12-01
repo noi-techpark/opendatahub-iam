@@ -46,6 +46,16 @@ config:
         label: Backoffice
         url: https://backoffice.opendatahub.testingmachine.eu/
         icon: database
+    - clientId: opendatahub-parking-control-tower
+      label: Parking control tower
+      tool:
+        label: Parking control tower
+        url: https://parking.control-tower.dev.testingmachine.eu
+        icon: car
+        description:
+          en: "Monitor parking sites, occupancy and alarms in real time."
+          it: "Monitora parcheggi, occupazione e allarmi in tempo reale."
+          de: "Parkplätze, Belegung und Alarme in Echtzeit überwachen."
   # Open to every signed-in user; they need no role.
   tools:
     - id: databrowser
